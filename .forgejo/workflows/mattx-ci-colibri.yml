@@ -1,0 +1,95 @@
+# The colibri qwen36 engine (mattx#74) migrated while it serves -- ON DEMAND only (no schedule, never dispatched by
+# ci/poll-and-dispatch.sh): the engine is a ~9 GB process that needs several minutes per step, so it does not belong in
+# the per-commit run. Trigger it from the Forgejo UI (Actions -> mattx-ci-colibri -> Run workflow) when 2.0-dev moved in the
+# fd / pread / migration code, or with a soak time to keep the engine answering on the surrogate for a while.
+#
+# Same harness, VMs and cluster lock as mattx-ci.yml (concurrency group mattx-cluster, so it queues behind a running
+# per-commit run). The model lives on the virtiofs share of the alma VMs (/mnt/shared/qwen3-coder-30b) and colibri is
+# built in ~/colibri of both nodes; the test fails with a clear message if either is missing.
+# What it checks: scripts/test-colibri.sh (identical answers, speed >= 0.6 x baseline, few READ_REPLY RPCs, rebound model fds,
+# recall home, no oops).
+name: mattx-ci-colibri
+on:
+  workflow_dispatch:
+    inputs:
+      mattx_repo:
+        description: "GitHub repo to test (owner/repo)"
+        required: false
+        default: "brainmatt/mattx"
+      mattx_ref:
+        description: "mattx branch to test"
+        required: false
+        default: "2.0-dev"
+      mattx_sha:
+        description: "exact mattx commit (overrides mattx_ref)"
+        required: false
+        default: ""
+      soak_minutes:
+        description: "keep asking the migrated engine for this many minutes before the recall (0 = off)"
+        required: false
+        default: "0"
+      recall:
+        description: "recall the engine home at the end and ask again (1/0)"
+        required: false
+        default: "1"
+
+env:
+  GIT_PAGER: cat
+  PAGER: cat
+  GIT_TERMINAL_PROMPT: "0"
+
+concurrency:
+  group: mattx-cluster
+  cancel-in-progress: false
+
+jobs:
+  colibri:
+    runs-on: mattx-host
+    timeout-minutes: 240
+    env:
+      H: /var/lib/forgejo-runner-mattx/harness
+      PAGES_KEY: /var/lib/forgejo-runner-mattx/pages_deploy
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync harness code into the persistent directory
+        run: |
+          [ -f "$H/keys/mattx_test" ] || { echo "harness not provisioned: $H/keys/mattx_test missing" >&2; exit 1; }
+          [ -d "$H/.stamp" ] || { echo "harness not provisioned: $H/.stamp missing" >&2; exit 1; }
+          rsync -a --delete --exclude=.git --exclude=.stamp --exclude=keys --exclude=reports --exclude=crash-dumps ./ "$H/"
+          mkdir -p "$H/reports" "$H/crash-dumps"
+          git rev-parse HEAD > "$H/.testsuite-sha"
+          touch "$H/.run-start"
+
+      - name: Fetch mattx source at the requested commit
+        run: |
+          S="$HOME/mattx-src"
+          repo="${{ inputs.mattx_repo || 'brainmatt/mattx' }}"
+          branch="${{ inputs.mattx_ref || '2.0-dev' }}"
+          [ -d "$S/.git" ] || git clone -q https://github.com/brainmatt/mattx "$S"
+          git -C "$S" fetch -q --force "https://github.com/$repo" "refs/heads/$branch:refs/remotes/ci/current"
+          ref="${{ inputs.mattx_sha }}"
+          [ -n "$ref" ] || ref=refs/remotes/ci/current
+          git -C "$S" checkout -q --force "$ref"
+          git --no-pager -C "$S" log --oneline -1
+          echo "source: $repo@$branch"
+
+      - name: Node health (reboot nodes that loaded mattx.ko too often since boot)
+        run: cd "$H" && scripts/node-health.sh alma
+
+      - name: Build and deploy to the nodes
+        run: cd "$H" && MATTX_SOURCE="${{ inputs.mattx_repo || 'brainmatt/mattx' }}@${{ inputs.mattx_ref || '2.0-dev' }}" MATTX_SRC="$HOME/mattx-src/" make upgrade-alma
+
+      - name: colibri engine migrated while serving
+        run: cd "$H" && COLIBRI_SOAK_MIN="${{ inputs.soak_minutes || '0' }}" COLIBRI_RECALL="${{ inputs.recall || '1' }}" MATTX_SRC="$HOME/mattx-src/" make test-colibri-alma
+
+      - name: Fetch crash dumps
+        if: always()
+        run: cd "$H" && for n in 1 2; do DUMP_MODE=dmesg KEEP_ON_NODE=3 scripts/fetch-crash-dump.sh alma $n || true; done
+
+      - name: Publish reports
+        if: always()
+        run: |
+          cd "$H"; rc=0; scripts/publish-pages.sh || rc=$?
+          if [ "$rc" = 75 ]; then echo "::warning::reports NOT PUBLISHED (github.com unreachable), they go out with the next run"; rc=0; fi
+          exit $rc
