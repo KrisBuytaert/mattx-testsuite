@@ -15,7 +15,8 @@
 #   - no kernel oops on either node
 # The input is generated here (deterministic, no 0x55 runs), ~230 kB = 57 chunks.
 # Tunables: DSMIMG_WORKERS (default 4), DSMIMG_OPS (5), DSMIMG_DELAY (0.02),
-# DSMIMG_TOOLS ("dsmimagetest dsmimagetest-v1").
+# DSMIMG_TOOLS ("dsmimagetest dsmimagetest-v1"), DSMIMG_W/DSMIMG_H (image size in pixels, 320x240; 4096x4300 = 52 MB, the size
+# of Matt's retest on mattx#72; large images are pseudo-random), DSMIMG_WAIT (seconds to wait for "Clean exit", 120).
 set -euo pipefail
 
 DISTRO="${1:?Usage: $0 <alma|deb|ubu|fed>}"
@@ -39,6 +40,7 @@ fail() { echo "[FAIL] $1"; FAIL=$((FAIL+1)); }
 
 WORKERS="${DSMIMG_WORKERS:-4}"; OPS="${DSMIMG_OPS:-5}"; DELAY="${DSMIMG_DELAY:-0.02}"
 TOOLS="${DSMIMG_TOOLS:-dsmimagetest dsmimagetest-v1}"
+IMG_W="${DSMIMG_W:-320}"; IMG_H="${DSMIMG_H:-240}"; WAIT_S="${DSMIMG_WAIT:-120}"
 WORK='$HOME/dsmimg'
 KEY_HEX=0x4d415456
 
@@ -69,17 +71,20 @@ run_on "$NODE1" "echo 'balancer 0' | sudo tee /proc/mattx/admin > /dev/null"
 run_on "$NODE2" "echo 'balancer 0' | sudo tee /proc/mattx/admin > /dev/null"
 
 # deterministic 320x240 24-bit BMP; byte values never form 0x55 runs
-python3 -I - <<'PY' | run_on "$NODE1" "mkdir -p $WORK && cat > $WORK/in.bmp"
-import struct, sys
-w, h = 320, 240
+python3 -I - "$IMG_W" "$IMG_H" <<'PY' | run_on "$NODE1" "mkdir -p $WORK && cat > $WORK/in.bmp"
+import struct, sys, random
+w, h = int(sys.argv[1]), int(sys.argv[2])
 row = w * 3
 hdr = b"BM" + struct.pack("<IHHI", 54 + row * h, 0, 0, 54) + struct.pack("<IiiHHIIiiII", 40, w, h, 1, 24, 0, row * h, 2835, 2835, 0, 0)
-body = bytearray()
-for y in range(h):
-    for x in range(w):
-        for c in range(3):
-            v = (x * 7 + y * 13 + c * 31 + (x * y) % 251) & 0xFF
-            body.append(v if v != 0x55 else 0x56)
+if row * h > 4_000_000:
+    body = random.Random(72).randbytes(row * h).replace(b"\x55", b"\x56")
+else:
+    body = bytearray()
+    for y in range(h):
+        for x in range(w):
+            for c in range(3):
+                v = (x * 7 + y * 13 + c * 31 + (x * y) % 251) & 0xFF
+                body.append(v if v != 0x55 else 0x56)
 sys.stdout.buffer.write(hdr + bytes(body))
 PY
 IN_SUM=$(run_on "$NODE1" "sha256sum $WORK/in.bmp | cut -c1-16")
@@ -110,12 +115,12 @@ for TOOL in $TOOLS; do
     echo "  migrated $MOVED of $WORKERS workers"
 
     DONE=0
-    for _ in $(seq 1 60); do
+    for _ in $(seq 1 $((WAIT_S / 2))); do
         run_on "$NODE1" "grep -q 'Clean exit' $WORK/$TOOL.log 2>/dev/null" && { DONE=1; break; }
         sleep 2
     done
     if [ "$DONE" -ne 1 ]; then
-        fail "dsm-image/$TOOL: Manager did not finish within ~120 s (hang)"
+        fail "dsm-image/$TOOL: Manager did not finish within ~${WAIT_S} s (hang)"
         run_on "$NODE1" "tail -8 $WORK/$TOOL.log 2>/dev/null; ps -eo pid,stat,cmd | grep -i '[d]smimagetest'" | sed 's/^/    /' || true
     else
         if run_on "$NODE1" "cmp -s $WORK/in.bmp $WORK/output_dsm_test.bmp"; then

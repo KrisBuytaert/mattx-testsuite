@@ -22,7 +22,7 @@ def ask(p):
     body = json.dumps({"model": model(), "messages": [{"role": "user", "content": p}], "temperature": 0,
                        "max_tokens": 96}).encode()
     t = time.time()
-    r = json.load(urllib.request.urlopen(urllib.request.Request(URL, body, {"Content-Type": "application/json"}), timeout=2400))
+    r = json.load(urllib.request.urlopen(urllib.request.Request(URL, body, {"Content-Type": "application/json"}), timeout=float(__import__("os").environ.get("COLI_TIMEOUT", "2400"))))
     dt = time.time() - t
     txt = r["choices"][0]["message"]["content"]
     n = r.get("usage", {}).get("completion_tokens", 0)
