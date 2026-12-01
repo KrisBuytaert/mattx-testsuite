@@ -10,7 +10,7 @@
 # Every worker runs for DSMATOM_DUR seconds after the start window and counts its successful operations; the final
 # value in the shared segment must equal the sum over the workers (cas: sum of all slot values == sum of wins).
 # Tunables: DSMATOM_MODES ("xadd cas lock lock1"), DSMATOM_WORKERS (4), DSMATOM_DUR (20 s), DSMATOM_DELAY_US (0),
-# DSMATOM_WAIT (start window in s, 8), DSMATOM_TIMEOUT (seconds to wait for the result, 300).
+# DSMATOM_MIGRATE (1; 0 = control run, nobody is migrated, the totals must be exact on a single node), DSMATOM_WAIT (start window in s, 8), DSMATOM_TIMEOUT (seconds to wait for the result, 300).
 set -euo pipefail
 
 DISTRO="${1:?Usage: $0 <alma|deb|ubu|fed>}"
@@ -28,6 +28,7 @@ esac
 MODES="${DSMATOM_MODES:-xadd cas lock lock1}"; WORKERS="${DSMATOM_WORKERS:-4}"
 DUR="${DSMATOM_DUR:-20}"; DELAY_US="${DSMATOM_DELAY_US:-0}"; WAIT_S="${DSMATOM_WAIT:-8}"; TMO="${DSMATOM_TIMEOUT:-300}"
 KEY_HEX=0x4d415458
+MIGRATE="${DSMATOM_MIGRATE:-1}"
 
 auto_report_wrap "test-dsm-atomic" "$@"
 
@@ -79,10 +80,11 @@ for MODE in $MODES; do
     MOVED=0; i=0
     for P in $PIDS; do
         i=$((i+1)); [ $((i % 2)) -eq 0 ] || continue
+        [ "$MIGRATE" = 0 ] && continue
         do_migrate "dsmatomic $MODE worker" "$P" "$NODE1" "$NODE2" "$NODE2_ID" && MOVED=$((MOVED+1))
     done
     echo "  migrated $MOVED of $WORKERS workers"
-    if [ "$MOVED" -eq 0 ]; then fail "dsm-atomic/$MODE: no worker could be migrated, nothing crosses nodes"; cleanup; continue; fi
+    if [ "$MOVED" -eq 0 ] && [ "$MIGRATE" != 0 ]; then fail "dsm-atomic/$MODE: no worker could be migrated, nothing crosses nodes"; cleanup; continue; fi
 
     DONE=0
     for _ in $(seq 1 $((TMO / 2))); do
