@@ -117,7 +117,9 @@ do_migrate() {
 # contents are corrupt.
 loop_sequence() {
     local log="$1"
-    run_on "$NODE1" "grep -oP \"Loop \\K([0-9]+)(?= - Read from SHM: '\\1 MattX DSM Magic! Loop \\1')\" '$log' 2>/dev/null" || true
+    # A "shmdt failed: ..." perror (stderr, unbuffered) can land in the middle of a block-buffered stdout line of the
+    # log (mattx#84): remove it first so the torn line is joined again; the shmdt failure itself is reported apart.
+    run_on "$NODE1" "sed -z 's/shmdt failed: [^\\n]*\\n//g' '$log' | grep -oP \"Loop \\K([0-9]+)(?= - Read from SHM: '\\1 MattX DSM Magic! Loop \\1')\" 2>/dev/null" || true
 }
 
 # True if a numeric sequence (one number per line, via stdin) is strictly
@@ -166,6 +168,8 @@ if [ "$BASE_DONE" -eq 1 ]; then
         fail "dsm-1: baseline loop sequence not clean (got $COUNT entries) -- test's own assumptions are broken, treat Test 2 results with suspicion"
         echo "  Log tail:"; run_on "$NODE1" "tail -10 /tmp/dsmtest_baseline.log" | sed 's/^/    /'
     fi
+    run_on "$NODE1" "grep -q 'shmdt failed' /tmp/dsmtest_baseline.log" \
+        && echo "  [WARN] dsm-1: shmdt() failed in the baseline (mattx#84: EINVAL for ordinary processes on a MattX node); tracked by test-shmdt"
     run_on "$NODE1" "grep -q 'shmctl IPC_RMID failed' /tmp/dsmtest_baseline.log" \
         && fail "dsm-1: shmctl(IPC_RMID) failed even with no migration involved" \
         || pass "dsm-1: baseline shared-memory segment removed cleanly"
