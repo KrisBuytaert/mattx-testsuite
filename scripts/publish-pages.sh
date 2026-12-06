@@ -59,7 +59,16 @@ with_retry "clone" _clone || not_published "clone failed"
 
 run="runs"   # per-report subdirs below, dated from each filename
 
-scrub < reports/run-summary.html > "$work/site/index.html"
+# index.html = the newest runs only (PAGES_RECENT, 20); older runs go to archive/page-N.html (PAGES_PAGE_SIZE, 50 each)
+paged="$work/paged"; rm -rf "$paged"; mkdir -p "$paged"
+scripts/report-table.py --format html --out "$paged/index.html" --archive-dir "$paged/archive" \
+    --recent "${PAGES_RECENT:-20}" --page-size "${PAGES_PAGE_SIZE:-50}" 2>/dev/null \
+    || { echo "[publish] paginating failed, publishing the full index" >&2; cp reports/run-summary.html "$paged/index.html"; }
+scrub < "$paged/index.html" > "$work/site/index.html"
+if [ -d "$paged/archive" ]; then
+    rm -rf "$work/site/archive"; mkdir -p "$work/site/archive"
+    for a in "$paged"/archive/page-*.html; do [ -e "$a" ] && scrub < "$a" > "$work/site/archive/$(basename "$a")"; done
+fi
 mkdir -p "$work/site/$run"
 scrub < reports/run-summary.md > "$work/site/$run/run-summary.md"
 scrub < reports/run-summary.json > "$work/site/run-summary.json"
