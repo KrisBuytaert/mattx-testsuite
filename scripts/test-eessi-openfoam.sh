@@ -143,8 +143,8 @@ do_migrate() {
 # happened to be on at the time doesn't outlive the test. Safe to call
 # multiple times / before the PID var is even set.
 cleanup() {
-    run_on "$NODE1" "kill -9 ${SFOAM_PID:-} 2>/dev/null || true; pkill -9 -f '[s]impleFoam' 2>/dev/null || true" 2>/dev/null || true
-    run_on "$NODE2" "pkill -9 -f '[s]impleFoam' 2>/dev/null || true" 2>/dev/null || true
+    run_on "$NODE1" "kill -9 ${SFOAM_PID:-} 2>/dev/null || true; pkill -9 -f '[s]impleFoam|[f]oamRun' 2>/dev/null || true" 2>/dev/null || true
+    run_on "$NODE2" "pkill -9 -f '[s]impleFoam|[f]oamRun' 2>/dev/null || true" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
@@ -277,7 +277,7 @@ else
         fail "openfoam-3: simpleFoam exited before migration window -- check $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig"
         run_on "$NODE1" "tail -20 $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || true" | sed 's/^/    /'
     else
-        show_both_nodes "baseline, before outbound migration" "simpleFoam"
+        show_both_nodes "baseline, before outbound migration" "foamRun|simpleFoam"
         ITERS_BEFORE=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || echo 0")
         echo "  Log tail from $NODE1 (time steps so far: $ITERS_BEFORE):"
         run_on "$NODE1" "tail -5 $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || true" | sed 's/^/    /'
@@ -285,15 +285,15 @@ else
         do_migrate "simpleFoam" "$SFOAM_PID" "$NODE1" "$NODE2" "$NODE2_ID"
         sleep 8
 
-        show_both_nodes "immediately after outbound migration ($NODE1 -> $NODE2)" "simpleFoam"
+        show_both_nodes "immediately after outbound migration ($NODE1 -> $NODE2)" "foamRun|simpleFoam"
         show_migration_dmesg "outbound migration ($NODE1 -> $NODE2)" "$NODE1"
         show_migration_dmesg "outbound migration ($NODE1 -> $NODE2)" "$NODE2"
-        if is_actually_running "simpleFoam" "$NODE2"; then
+        if is_actually_running "foamRun|simpleFoam" "$NODE2"; then
             pass "openfoam-3: simpleFoam migrated to $NODE2"
 
             sleep 20
-            show_both_nodes "20s after outbound migration (settled state)" "simpleFoam"
-            STAT2=$(process_stat "simpleFoam" "$NODE2")
+            show_both_nodes "20s after outbound migration (settled state)" "foamRun|simpleFoam"
+            STAT2=$(process_stat "foamRun|simpleFoam" "$NODE2")
             ITERS_AFTER=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || echo 0")
             if [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]] && [ "$ITERS_AFTER" -gt "$ITERS_BEFORE" ]; then
                 pass "openfoam-3: simpleFoam still running on $NODE2 after 20s (time steps $ITERS_BEFORE -> $ITERS_AFTER)"
@@ -317,16 +317,16 @@ else
                 do_migrate "simpleFoam" "$SFOAM_PID" "$NODE1" "$NODE1" "home" "$NODE2"
                 sleep 8
 
-                show_both_nodes "immediately after return migration ($NODE2 -> $NODE1)" "simpleFoam"
+                show_both_nodes "immediately after return migration ($NODE2 -> $NODE1)" "foamRun|simpleFoam"
                 show_migration_dmesg "return migration ($NODE2 -> $NODE1)" "$NODE1"
                 show_migration_dmesg "return migration ($NODE2 -> $NODE1)" "$NODE2"
-                if is_actually_running "simpleFoam" "$NODE1"; then
+                if is_actually_running "foamRun|simpleFoam" "$NODE1"; then
                     pass "openfoam-4: simpleFoam migrated back to $NODE1"
 
                     ITERS_RETURN=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || echo 0")
                     sleep 20
-                    show_both_nodes "20s after return migration (settled state)" "simpleFoam"
-                    STAT4=$(process_stat "simpleFoam" "$NODE1")
+                    show_both_nodes "20s after return migration (settled state)" "foamRun|simpleFoam"
+                    STAT4=$(process_stat "foamRun|simpleFoam" "$NODE1")
                     ITERS_FINAL=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || echo 0")
                     if [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]] && [ "$ITERS_FINAL" -gt "$ITERS_RETURN" ]; then
                         pass "openfoam-4: simpleFoam still running on $NODE1 after 20s (round trip complete, time steps $ITERS_RETURN -> $ITERS_FINAL)"
@@ -356,8 +356,8 @@ else
             run_on "$NODE1" "sudo dmesg | tail -20" | sed 's/^/    /' || true
         fi
 
-        run_on "$NODE1" "kill -9 $SFOAM_PID 2>/dev/null || true; pkill -9 -f '[s]impleFoam' 2>/dev/null || true"
-        run_on "$NODE2" "pkill -9 -f '[s]impleFoam' 2>/dev/null || true"
+        run_on "$NODE1" "kill -9 $SFOAM_PID 2>/dev/null || true; pkill -9 -f '[s]impleFoam|[f]oamRun' 2>/dev/null || true"
+        run_on "$NODE2" "pkill -9 -f '[s]impleFoam|[f]oamRun' 2>/dev/null || true"
     fi
 
     if no_new_oops "$NODE1" "$DMESG_CURSOR_NODE1"; then
