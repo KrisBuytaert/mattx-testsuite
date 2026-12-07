@@ -86,6 +86,9 @@ echo "=== Test 5: migration against a stale cluster link (peer service bounce) =
 # a chance to run -- exactly what happened in practice (script aborted on a
 # raw "Connection reset by peer" with no [FAIL]/Results line at all). Guard
 # it, and let the wait loop below do its job either way.
+# dmesg cursor for NODE1 must be taken BEFORE the NODE2 restart, or the later
+# oops check on NODE1 starts after the interesting window and can never fire.
+DMESG_CURSOR_N1_PRE=$(dmesg_cursor "$NODE1")
 RESTART_RC=0
 run_on "$NODE2" "sudo systemctl restart mattx" || RESTART_RC=$?
 if [ "$RESTART_RC" -ne 0 ]; then
@@ -114,7 +117,7 @@ if [ "$NODE2_UP" -eq 0 ]; then
     # straight to whatever checks are still safe (node1's own oops check)
     # and report, rather than risk the same unguarded-abort problem on a
     # later command.
-    check_no_oops "$NODE1" "$(dmesg_cursor "$NODE1")" && pass "test5: no oops on $NODE1"
+    check_no_oops "$NODE1" "$DMESG_CURSOR_N1_PRE" && pass "test5: no oops on $NODE1"
     echo ""
     echo "=============================="
     echo "Stale-Link Results: $PASS passed, $FAIL failed"

@@ -77,9 +77,16 @@ else
         echo "  recalling the worker home to $NODE1 ..."
         mattx_migrate "$NODE1" "$PID" home
         sleep 8
-        run_on "$NODE1" "pgrep -x threadtest >/dev/null" \
-            && pass "threads-3: worker is back on $NODE1 after the recall" \
-            || fail "threads-3: no threadtest process on $NODE1 after the recall"
+        # Check THE worker ($PID), not "any threadtest": pgrep -x threadtest on
+        # $NODE1 also matches the Manager (never leaves $NODE1) and a frozen
+        # Deputy (STAT=T), so it passed even when the recall failed.
+        ST1=$(run_on "$NODE1" "ps -o stat= -p $PID 2>/dev/null | head -1" || true)
+        T2B=$(run_on "$NODE2" "ps -eLo comm | grep -cx threadtest || true" | tail -1)
+        if [ -n "$ST1" ] && [[ "$ST1" != T* && "$ST1" != Z* ]] && [ "${T2B:-1}" = 0 ]; then
+            pass "threads-3: worker is back on $NODE1 after the recall (STAT=$ST1, nothing left on $NODE2)"
+        else
+            fail "threads-3: recall did not complete: worker $PID on $NODE1 STAT='${ST1:-gone}', threadtest tasks left on $NODE2: ${T2B:-?}"
+        fi
 
         echo "  waiting for the teardown wave (pthread_cancel/pthread_join = futex) ..."
         OK=0
@@ -90,7 +97,7 @@ else
         [ "$OK" = 1 ] && pass "threads-4: teardown completed (pthread_join returned, 'Threads destroyed')" \
                       || fail "threads-4: the teardown never completed (futex wait broke or the worker died)"
         sleep 3
-        ALIVE=$(run_on "$NODE1" "pgrep -x threadtest | wc -l" || true)
+        ALIVE=$(run_on "$NODE1" "ps -o stat= -p $PID 2>/dev/null | grep -vc '^[TZ]' || true" | tail -1)
         [ "${ALIVE:-0}" -ge 1 ] && pass "threads-5: the worker is still alive after the teardown" \
                                 || fail "threads-5: the worker crashed (no threadtest process left on $NODE1)"
         echo "  tail of the worker log:"; run_on "$NODE1" "tail -6 $LOG" 2>/dev/null | sed 's/^/    /' || true

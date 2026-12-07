@@ -204,7 +204,11 @@ WRAPEOF
     # Two local osu_latency ranks under mpirun; pick the SECOND one so the
     # peer rank (needed for the shared-memory segment to mean anything at
     # all) keeps running natively on $NODE1 throughout.
-    TARGET_PID=$(run_on "$NODE1" "pgrep -f osu_latency 2>/dev/null | tail -1" || true)
+    TARGET_PID=$(run_on "$NODE1" "pgrep -x osu_latency 2>/dev/null | tail -1" || true)
+    # -x (exact comm), NOT -f: with -f the transient ssh "bash -c" shell carrying
+    # the pattern in its cmdline matches and has the highest PID, so we would
+    # "migrate" our own shell and the test would pass without migrating anything.
+    [ -n "$TARGET_PID" ] && ! run_on "$NODE1" "kill -0 $TARGET_PID 2>/dev/null" && TARGET_PID=""
     # The round in flight right now -- the one whose completion we'll
     # actually require after migration. Last ROUND_START line's number.
     INFLIGHT_ROUND=$(run_on "$NODE1" "awk '/^ROUND_START/{n=\$2} END{print n}' /tmp/osu_shm_migtest.log 2>/dev/null" || true)

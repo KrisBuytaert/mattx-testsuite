@@ -140,13 +140,14 @@ PY
 run_on "$NODE1" "rm -f /tmp/fileoffset-pipe.out; nohup python3 -u /tmp/fileoffset-pipe.py > /tmp/fileoffset-pipe.out 2>&1 < /dev/null &" || true
 sleep 5
 PID=$(run_on "$NODE1" "pgrep -f '[f]ileoffset-pipe.py' | head -1" 2>/dev/null || true)
+[ -n "$PID" ] || fail "fileoffset: pipe program not running on $NODE1, nothing to migrate"
 do_migrate "fileoffset-pipe.py" "$PID" "$NODE1" "$NODE2" "$NODE2_ID" || true
 PRE=$(run_on "$NODE1" "wc -l < /tmp/fileoffset-pipe.out" | tail -1)
 sleep 12
 POST=$(run_on "$NODE1" "wc -l < /tmp/fileoffset-pipe.out" | tail -1)
 STOPPED=$(run_on "$NODE2" "ps -eLo stat=,args= | grep -c '^T.*[f]ileoffset-pipe.py' || true" 2>/dev/null | tail -1)
 HOSTED=$(run_on "$NODE2" "ps -eLo stat=,args= | grep -c '[f]ileoffset-pipe.py' || true" 2>/dev/null | tail -1)
-if [ "$POST" -ge $((PRE + 4)) ] && [ "${STOPPED:-1}" = 0 ] && [ "${HOSTED:-0}" -gt 0 ] && ! run_on "$NODE1" "grep -q NOERR /tmp/fileoffset-pipe.out"; then
+if [ "$POST" -ge $((PRE + 4)) ] && [ "${STOPPED:-1}" = 0 ] && [ "${HOSTED:-0}" -gt 0 ] && [ "$(run_on "$NODE1" "tail -3 /tmp/fileoffset-pipe.out | grep -c 'pipe-pread=ESPIPE'" 2>/dev/null | tail -1)" = 3 ]; then
     pass "fileoffset: pread64 of a pipe returns ESPIPE after the migration, process keeps running ($PRE -> $POST lines)"
 else
     fail "fileoffset: pread64 of a pipe after the migration: $PRE -> $POST lines, $STOPPED thread(s) group-stopped (T) of $HOSTED on $NODE2 (mattx#79)"

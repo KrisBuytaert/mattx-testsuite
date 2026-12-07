@@ -49,7 +49,7 @@ run_on "$NODE2" "echo 'balancer 0' | sudo tee /proc/mattx/admin > /dev/null"
 DMESG_CURSOR_1=$(dmesg_cursor "$NODE1"); DMESG_CURSOR_2=$(dmesg_cursor "$NODE2")
 cleanup
 SKIP=0
-command -v python3 >/dev/null || SKIP=1
+run_on "$NODE1" "command -v python3 >/dev/null" 2>/dev/null || SKIP=1
 if [ "$SKIP" = 1 ]; then echo "[SKIP] python3 not available"; exit 0; fi
 
 run_on "$NODE1" "cat > /tmp/preadspeed-prog.py" <<'PY'

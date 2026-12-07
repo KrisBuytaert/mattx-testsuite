@@ -102,10 +102,15 @@ for MODE in $MODES; do
         EXP=$(run_on "$NODE1" "grep '^WORKER' \$HOME/dsmatom/$MODE.log" | sed -n "s/.* $FIELD=\([0-9]*\).*/\1/p" | paste -sd+ | bc)
         NW=$(run_on "$NODE1" "grep -c '^WORKER' \$HOME/dsmatom/$MODE.log")
         if [ "$NW" != "$WORKERS" ]; then fail "dsm-atomic/$MODE: only $NW of $WORKERS workers reported"; fi
-        if [ "$GOT" = "$EXP" ]; then pass "dsm-atomic/$MODE: final value $GOT == sum of the workers' $FIELD ($EXP)"
+        if [ -z "$GOT" ] || [ -z "$EXP" ]; then fail "dsm-atomic/$MODE: no result (final value '${GOT}', workers' sum '${EXP}')"
+        elif [ "$GOT" = "$EXP" ]; then pass "dsm-atomic/$MODE: final value $GOT == sum of the workers' $FIELD ($EXP)"
         else fail "dsm-atomic/$MODE: final value $GOT, workers report $FIELD=$EXP (difference $((EXP - GOT)); positive = lost updates / double wins)"; fi
         ON2=$(run_on "$NODE1" "grep '^WORKER' \$HOME/dsmatom/$MODE.log" | grep -c "node=$NODE2" || true)
-        
+        if [ "$MIGRATE" = 1 ]; then
+            if [ "${ON2:-0}" -ge 1 ]; then pass "dsm-atomic/$MODE: $ON2 worker(s) actually ran on $NODE2"
+            else fail "dsm-atomic/$MODE: no worker ever reported node=$NODE2, the migration did not happen (the result above proves nothing)"; fi
+        fi
+
     fi
     cleanup
     check_no_oops "$NODE1" "$C1" && pass "dsm-atomic/$MODE: no oops on $NODE1"
