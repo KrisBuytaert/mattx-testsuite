@@ -209,7 +209,9 @@ no_new_oops() {
             gsub(/ /, "", ts)
             if ((ts + 0) > (c + 0)) print
         }
-    ' | grep -q "Oops\|BUG: unable to handle\|kernel BUG"
+    ' | grep -q "Oops\|BUG: unable to handle\|kernel BUG\|------------\[ cut here \]\|general protection fault"
+    # "cut here" = a kernel WARN_ON/WARNING with a stack trace. pytorch-4 returned a process whose pages failed to
+    # inject (WARNING in handle_mm_fault, called from handle_page_transfer) and this check said "no oops".
 }
 
 # Printed automatically when a test fails, ahead of that test's own
