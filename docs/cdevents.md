@@ -86,6 +86,12 @@ One test run (= one transcript = one *suite run*) produces:
 | `dev.cdevents.testcaserun.started.0.2.0` / `.finished.0.2.0` | once per `[PASS]`/`[FAIL]` line | `testCase.name`, `outcome`, failing line as `reason`, per-check timing |
 | `dev.cdevents.testoutput.published.0.2.0` | once per run | `uri` = link to the scrubbed transcript on GitHub Pages |
 | `dev.cdevents.pipelinerun.started/finished.0.2.0` | once per *CI run* (only for runs that came from CI) | links all suite runs of that CI run; `outcome` success/failure/error, `url` of the Forgejo run |
+| `dev.cdevents.artifact.published.0.2.0` | once per MattX commit tested by a CI run | `subject.id` = `pkg:github/<owner>/<repo>@<commit>`; stamped with the commit's own time (section 3.1) |
+| `dev.cdevents.service.deployed.0.2.0` | once per CI run and environment | the MattX build running on that environment's cluster; `artifactId` points at the artifact above |
+| `dev.cdevents.service.rolledback.0.2.0` | same subject, only if that CI run had a failing suite on that environment (minus `ci/known-failures.txt`) | "change failure" for the DORA view |
+
+Not emitted by us, but in the same database (the Forgejo webhooks of other repos, e.g. `vox/puppetry`):
+`pipelinerun started/finished/queued` and `taskrun started/finished`. Section 5.2 describes that path.
 
 Every event also carries `customData` with the context a dashboard wants to slice by: mattx commit / source /
 branch, distro, kernel(s), glibc, suite, CI run URL. The "environment" a run belongs to is `<distro>-<kernel
@@ -125,6 +131,35 @@ A trimmed `testSuiteRun finished` event, to make it concrete:
   "customDataContentType": "application/json"
 }
 ```
+
+### 3.1 The DORA events
+
+The stock `DORA Metrics` dashboard reads three kinds of events that a plain test run does not produce, so
+`emit-cdevents.py` derives them **per CI run and environment** (`dora_events()`):
+
+| DORA metric | Event(s) it reads | What it means for MattX |
+|---|---|---|
+| Deployment frequency | `service deployed` (environment id from `environment.id`) | a CI run deployed a MattX build to that cluster (`make upgrade-*`) |
+| Lead time (artifact to deploy) | `artifact published` joined to `service deployed` on `artifactId` | MattX commit time to "running and tested on the cluster" |
+| Change failure rate | `service rolledback` / `service deployed` | share of CI runs where a suite went red |
+| Time to restore | the `incident` table | **not available**: we have no incident source |
+
+Choices that shape the numbers, so they are written down here and not hidden in code:
+
+* **Deploy time** is the start of the first suite run of that environment in the CI run (the deploy happens just
+  before it). We do not measure the deploy step itself.
+* **Commit time** comes from a local clone (`MATTX_GIT_DIRS=dir:dir`) or the GitHub API (`GITHUB_TOKEN` raises the
+  60 requests/hour limit), cached in `reports/.commit-times.json`. If it cannot be found there is no artifact event
+  and no lead time for that commit.
+* **A change failed** when a suite run of that CI run and environment has outcome `fail` or `error` and the suite is
+  not listed in `ci/known-failures.txt` (today `eessi-tensorflow`, the MAX_VMAS refusal, mattx#86). Failing checks
+  in listed suites still show in the test dashboards. Empty the file to count everything.
+* **Not counted:** deploys that broke before any suite ran leave no events (beads `test-1y9`), so the failure
+  rate is understated until that is fixed. Manual runs (no CI run URL) emit no DORA events.
+* `deployed` and `rolledback` share the subject id `/mattx-testsuite/mattx/<environment>/<ci run id>`, so
+  the `cdviz.service` view shows one row per deployment with `deployed_at` and, if it failed, `rolledback_at`.
+* A CI run's long (EESSI) suites arrive later than its fast suites. The emitter recomputes the CI run from all its
+  reports each time, so a late failing suite adds the `rolledback` event then.
 
 ## 4. The pieces, with exact locations
 
@@ -314,7 +349,7 @@ Decision record: `puppetry/docs/adr/0024-cdviz-plain-postgres.md`.
 | Collector | self-built RPM of upstream's static release; config rendered by Puppet | `puppetry/modules/internal/profile_cdviz_collector` (`templates/cdviz-collector.toml.epp`), RPM from `build-cdviz-collector` |
 | Config on disk | `/etc/cdviz-collector/cdviz-collector.toml`, mode `0640 root:cdviz-collector` (holds the API key and DB password) | rendered by Puppet |
 | TLS / URL | HAProxy fronts the collector as `https://cdviz.lab.kribu.be` | `profile_haproxy::haproxy_backend` in the collector profile |
-| Grafana | Grafana 12.4.13 from rpm.grafana.com, three panel plugins via `grafana-cli`, upstream dashboards as an RPM, datasource provisioned read-only | `puppetry/modules/internal/profile_grafana`, RPM from `build-cdviz-grafana` |
+| Grafana | Grafana 12.4.13 from rpm.grafana.com, panel plugins via `grafana-cli` (`volkovlabs-echarts/form/table-panel`, plus cdviz's unsigned `cdviz-executiontable-panel` from its release zip), upstream dashboards as an RPM, datasource provisioned read-only | `puppetry/modules/internal/profile_grafana`, RPM from `build-cdviz-grafana` |
 | DB roles | `cdviz_owner` (owns), `cdviz_writer` (collector), `cdviz_reader` (Grafana) | `profile_cdviz_db` |
 | Forgejo hooks | per-repo webhooks to `/webhook/forgejo` | `tofu-forgejo/cdviz_webhooks.tf`, `scripts/ensure-webhook.sh` |
 
@@ -382,6 +417,7 @@ The collector fills the cdviz schema; the stock dashboards from
 | `pipelinerun_executions.json` | whole CI runs (ours and the generic Forgejo ones), with outcome and link to the run |
 | `taskrun_executions.json` | Forgejo jobs |
 | `cdevents_activity.json` | raw event stream; first place to look when "nothing shows up" |
+| `dora_metrics.json` | deployment frequency, lead time, change failure rate (needs the events of section 3.1) and pipeline duration; filter by `environment`, e.g. `alma-6.12` |
 
 Concrete wins over reading transcripts:
 
@@ -394,7 +430,10 @@ Concrete wins over reading transcripts:
 
 ### Screenshots
 
-Take these once the stack has data (section 5.1 for local, the lab Grafana for real data). Suggested set:
+The lab Grafana needs no login, so these are taken with headless Chrome:
+`google-chrome --headless=new --window-size=1600,1100 --virtual-time-budget=25000 --screenshot=out.png
+"https://grafana.lab.kribu.be/d/<uid>/x?orgId=1&from=now-30d&to=now&kiosk"`. The "Latest 20 Executions" rows are
+collapsed by default and cannot be opened that way. Suggested set:
 
 | # | Page | URL |
 |---|---|---|
@@ -404,16 +443,81 @@ Take these once the stack has data (section 5.1 for local, the lab Grafana for r
 | 4 | Event activity | `<grafana>/d/<uid>/cdevents-activity` |
 | 5 | A transcript on Pages (the `testOutput` link target) | <https://krisbuytaert.be/mattx-test-reports/> |
 
-Local Grafana is `http://127.0.0.1:13000` (dashboards listed under **Dashboards -> cdviz**). The dashboard
-`<uid>` differs per install, so open it from the Dashboards list and copy the address.
-Save the images to `docs/img/` and reference them here, e.g.
-`![suite runs](img/cdviz-testsuiterun.png)`.
+Dashboard uids are stable (`testsuiterun_executions`, `testcaserun_executions`, `pipelinerun_executions`,
+`cdevents_activity`, `dora_metrics`). The images are in `docs/img/`:
+
+![suite runs](img/lab-testsuiterun_executions.png)
+![test case runs](img/lab-testcaserun_executions.png)
+![event stream](img/lab-cdevents_activity.png)
+
+## 6.1 Querying the events
+
+Everything is in PostgreSQL, schema `cdviz`. Three ways to ask it questions, from easiest:
+
+1. **Grafana Explore** (lab Grafana has no login): *Explore*, pick the datasource `cdviz-db`, switch the editor to
+   *Code* and run SQL. The same SQL can go in a new panel of your own dashboard.
+2. **The Grafana API**, for scripts (this is how the numbers in our notes were produced):
+
+   ```bash
+   curl -s -H 'Content-Type: application/json' https://grafana.lab.kribu.be/api/ds/query -d '{
+     "queries":[{"refId":"A","datasource":{"uid":"cdviz-db","type":"grafana-postgresql-datasource"},
+       "rawSql":"select subject, predicate, count(*) from cdviz.cdevents_lake group by 1,2 order by 1,2","format":"table"}],
+     "from":"now-30d","to":"now"}'
+   ```
+
+   The reply has `results.A.frames[0].data.values` (one array per column).
+3. **psql** against the database with the read-only role `cdviz_reader` (password in the Puppet-managed
+   `/etc/grafana/secrets.env` on fedora-lab, as `CDVIZ_RO_POSTGRES_PASSWORD`; never paste it into issues or chat).
+
+What is there:
+
+| Relation | What it is |
+|---|---|
+| `cdviz.cdevents_lake` | **every event**, one row each: `timestamp`, `subject` (e.g. `testcaserun`), `predicate` (`finished`), `payload` (the full CDEvent as jsonb), `context_id`, `imported_at` |
+| views `testsuiterun`, `testcaserun`, `pipelinerun`, `taskrun`, `service`, `artifact`, `build`, `incident`, `ticket` | one row per *subject* with the lifecycle folded in: `queued_at`, `started_at`, `finished_at`, `last_payload`; `pipelinerun` also has `outcome`; `service` has `deployed_at`, `rolledback_at`, ...; `artifact` has `published_at` |
+
+Fields live inside `payload`: `payload -> 'subject' -> 'content' ->> 'outcome'`, the environment at
+`payload -> 'subject' -> 'content' -> 'environment' ->> 'id'`, our context (commit, distro, kernel, CI run) at
+`payload -> 'customData'`. Always filter on `$__timeFilter(timestamp)` in Grafana, or a `timestamp > now() - interval '30 days'`
+in psql, because the lake is large (22 000+ test case events).
+
+Examples:
+
+```sql
+-- how many events of each kind
+select subject, predicate, count(*) from cdviz.cdevents_lake group by 1,2 order by 1,2;
+
+-- the checks that fail most often in the last 30 days
+select payload -> 'subject' -> 'content' -> 'testCase' ->> 'id' as check_id, count(*) as failures
+from cdviz.cdevents_lake
+where subject = 'testcaserun' and predicate = 'finished'
+  and payload -> 'subject' -> 'content' ->> 'outcome' = 'fail'
+  and timestamp > now() - interval '30 days'
+group by 1 order by 2 desc limit 20;
+
+-- suite failure rate per environment
+select payload -> 'subject' -> 'content' -> 'environment' ->> 'id' as environment,
+       round(100.0 * count(*) filter (where payload -> 'subject' -> 'content' ->> 'outcome' <> 'pass') / count(*), 1) as failed_pct,
+       count(*) as runs
+from cdviz.cdevents_lake
+where subject = 'testsuiterun' and predicate = 'finished' and timestamp > now() - interval '30 days'
+group by 1 order by 2 desc;
+
+-- DORA: one row per MattX deployment, with the commit and whether it failed
+select subject_id, deployed_at, rolledback_at is not null as failed,
+       last_payload -> 'subject' -> 'content' ->> 'artifactId' as artifact
+from cdviz.service where deployed_at > now() - interval '30 days' order by deployed_at desc;
+
+-- the last CI runs and their outcome (ours and the other repos')
+select subject_id, started_at, finished_at, outcome from cdviz.pipelinerun order by started_at desc nulls last limit 20;
+```
 
 ## 7. Troubleshooting
 
 | Symptom | Check |
 |---|---|
 | Nothing arrives | `CDVIZ_URL` unset => `[cdevents] CDVIZ_URL not set -- skipping` in the publish log |
+| No DORA panels fill | the events only exist for CI runs after the DORA change; check `select * from cdviz.service` and that `reports/.commit-times.json` got filled (GitHub API limit) |
 | Old runs missing | first run only marks them sent; `CDVIZ_BACKFILL=1` with `reports/.cdevents-sent` removed |
 | `POST ...: HTTP 400` | the event is not spec-valid; run `emit-cdevents.py X.json` (dry run) and compare with the cdevents/spec schema; run `scripts/selftest-reporting.sh` |
 | `HTTP 401/403/404` | wrong `X-Api-Key`, or the URL is not the `/webhook/cdevents` path |

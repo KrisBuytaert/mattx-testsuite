@@ -1,0 +1,3 @@
+# Suites whose failures do NOT count as a failed change in the DORA "change failure rate".
+# One suite name per line. A failing check in a listed suite still shows in the test dashboards.
+eessi-tensorflow   # MAX_VMAS 1024 refusal, brainmatt/mattx#86

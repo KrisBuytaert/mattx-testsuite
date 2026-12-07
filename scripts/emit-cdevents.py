@@ -10,6 +10,12 @@ Plus:     pipelineRun   started + finished     (runs that came from a CI run: on
                                                 with a newer timestamp as more suites of the run arrive, and
                                                 cdviz keeps the latest)
 
+Plus, per CI run and environment (DORA, see docs/cdevents.md section 3.1):
+          artifact published    one per MattX commit, stamped with the commit's own time (lead time starts here)
+          service  deployed     the MattX build running on that environment's cluster, one per CI run
+          service  rolledback   only when a suite of that CI run on that environment has a failure that is not
+                                listed in ci/known-failures.txt ("change failure")
+
 Event types and versions follow the CDEvents spec 0.4 testing events
 (dev.cdevents.testsuiterun.*.0.2.0, dev.cdevents.testcaserun.*.0.2.0, context.version 0.4.1),
 the same shapes cdviz's own demo transformers produce. Event ids are uuid5 of
@@ -34,6 +40,7 @@ import glob
 import json
 import os
 import sys
+import subprocess
 import urllib.error
 import urllib.request
 import uuid
@@ -161,6 +168,83 @@ def pipeline_events(runs, source):
             ev("dev.cdevents.pipelinerun.finished.0.2.0", end, fin)]
 
 
+KNOWN_FAILURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ci", "known-failures.txt")
+
+
+def known_failures(path=None):
+    """suite names whose failures do not count as a failed change (known upstream bug, documented in the file)"""
+    try:
+        with open(path or KNOWN_FAILURES) as f:
+            return {ln.split("#")[0].strip() for ln in f if ln.split("#")[0].strip()}
+    except OSError:
+        return set()
+
+
+def commit_time(source, sha, cache):
+    """committer time (UTC, Z) of a MattX commit: a local clone first (MATTX_GIT_DIRS=dir:dir), then the GitHub API
+    (GITHUB_TOKEN if set; 60 requests/hour without). Cached in `cache` (dict, persisted by the caller). None if unknown."""
+    if not sha:
+        return None
+    if sha in cache:
+        return cache[sha]
+    t = None
+    for d in filter(None, os.environ.get("MATTX_GIT_DIRS", "").split(":")):
+        try:
+            t = subprocess.run(["git", "-C", d, "show", "-s", "--format=%cI", sha], capture_output=True, text=True,
+                               timeout=20, check=True).stdout.strip()
+            break
+        except (subprocess.SubprocessError, OSError):
+            pass
+    if not t and "@" in (source or ""):
+        repo = source.split("@")[0]
+        req = urllib.request.Request(f"https://api.github.com/repos/{repo}/commits/{sha}",
+                                     headers={"Accept": "application/vnd.github+json", "User-Agent": "mattx-testsuite",
+                                              **({"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"]}
+                                                 if os.environ.get("GITHUB_TOKEN") else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                t = json.load(r)["commit"]["committer"]["date"]
+        except Exception:  # noqa: BLE001 -- unknown commit time just means no artifact event
+            t = None
+    if t:
+        t = datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cache[sha] = t
+    return t
+
+
+def purl(run):
+    """artifact id of a MattX build: a package URL, pkg:github/<owner>/<repo>@<commit>"""
+    m = run["mattx"]
+    repo = (m.get("source") or "brainmatt/mattx@").split("@")[0]
+    return f"pkg:github/{repo}@{m['commit']}"
+
+
+def dora_events(runs, source, cache, known):
+    """artifact published + service deployed (+ rolledback) for ONE CI run, from all its suite runs.
+    Deployed is stamped with the first suite start of that environment (the deploy happens just before it)."""
+    out = []
+    first = runs[0]
+    if not first["mattx"].get("commit"):
+        return out
+    art = purl(first)
+    ct = commit_time(first["mattx"].get("source"), first["mattx"]["commit"], cache)
+    if ct:
+        out.append(event("dev.cdevents.artifact.published.0.2.0", ct, art, "artifact", {}, first, source))
+    by_env = {}
+    for r in runs:
+        by_env.setdefault(env_id(r), []).append(r)
+    for env, rs in sorted(by_env.items()):
+        svc = f"{source}/mattx/{env}/{first['ci']['run_id']}"
+        content = {"environment": {"id": env}, "artifactId": art}
+        start = min(r["started"] for r in rs)
+        out.append(event("dev.cdevents.service.deployed.0.2.0", start, svc, "service", content, rs[0], source))
+        bad = sorted(f"{r['suite']}" for r in rs if r["outcome"] in ("fail", "error") and r["suite"] not in known)
+        if bad:
+            out.append(event("dev.cdevents.service.rolledback.0.2.0", max(r["finished"] for r in rs), svc, "service",
+                             content, rs[0], source))
+    return out
+
+
 def pin_host():
     """CDVIZ_RESOLVE=host=ip makes --post connect to that address for that host name (a stand-in for an
     /etc/hosts line, for when the name does not resolve yet); TLS still checks the real host name."""
@@ -197,11 +281,22 @@ def main():
     ap.add_argument("--report-url-base")
     ap.add_argument("--source", default="/mattx-testsuite")
     ap.add_argument("--siblings")
+    ap.add_argument("--no-dora", action="store_true", help="do not emit artifact/service events")
+    ap.add_argument("--commit-times", default=os.environ.get("MATTX_COMMIT_TIMES", ""),
+                    help="JSON cache file sha -> commit time (default $MATTX_COMMIT_TIMES; in memory if unset)")
+    ap.add_argument("--known-failures", help="file of suite names that do not count as a failed change "
+                                             "(default ci/known-failures.txt)")
     a = ap.parse_args()
 
     key = os.environ.get(a.api_key_env, "")
     pin_host()
     failed = sent = 0
+    cache, known = {}, known_failures(a.known_failures)
+    if a.commit_times and os.path.exists(a.commit_times):
+        try:
+            cache = json.load(open(a.commit_times))
+        except (OSError, ValueError):
+            cache = {}
     for path in a.runs:
         with open(path) as f:
             run = json.load(f)
@@ -216,7 +311,8 @@ def main():
                         continue
                     if o.get("id") != run["id"] and o.get("ci", {}).get("run_url") == run["ci"]["run_url"]:
                         group.append(o)
-            evs = pipeline_events(group, a.source)[:1] + evs + pipeline_events(group, a.source)[1:]
+            dora = [] if a.no_dora else dora_events(group, a.source, cache, known)
+            evs = pipeline_events(group, a.source)[:1] + dora + evs + pipeline_events(group, a.source)[1:]
         if a.ndjson:
             with open(a.ndjson, "a") as f:
                 for e in evs:
@@ -232,6 +328,11 @@ def main():
         elif not a.ndjson:
             for e in evs:
                 print(json.dumps(e, indent=2))
+    if a.commit_times:
+        try:
+            json.dump(cache, open(a.commit_times, "w"))
+        except OSError:
+            pass
     if a.post:
         print(f"cdevents: {sent} sent, {failed} failed")
     return 1 if failed else 0
