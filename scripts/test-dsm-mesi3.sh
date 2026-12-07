@@ -65,7 +65,7 @@ W3=$(echo "$WORKER_PIDS" | sed -n '3p')
 if [ -z "${W1:-}" ] || [ -z "${W2:-}" ] || [ -z "${W3:-}" ]; then
     fail "mesi3: dsmstresstest-debug did not report 3 worker PIDs within 15s"
     run_on "$NODE1" "cat $LOG" | sed 's/^/    /'
-    run_on "$NODE1" "pkill -9 -f dsmstresstest-debug 2>/dev/null; true"
+    run_on "$NODE1" "pkill -9 -f [d]smstresstest-debug 2>/dev/null; true"
     echo "Results: $PASS passed, $FAIL failed"
     exit 1
 fi
@@ -80,7 +80,7 @@ if [ "${BASELINE:-0}" -gt 0 ]; then
 else
     fail "mesi3: baseline write did not register -- tool itself may be broken, aborting"
     run_on "$NODE1" "cat $LOG" | sed 's/^/    /'
-    run_on "$NODE1" "pkill -9 -f dsmstresstest-debug 2>/dev/null; true"
+    run_on "$NODE1" "pkill -9 -f [d]smstresstest-debug 2>/dev/null; true"
     echo "Results: $PASS passed, $FAIL failed"
     exit 1
 fi
@@ -171,9 +171,9 @@ run_on "$NODE1" "echo exit > /tmp/${W1}.cmd; true" || true
 trigger "$W2" "exit" || true
 trigger "$W3" "exit" || true
 sleep 2
-run_on "$NODE1" "pkill -9 -f dsmstresstest-debug 2>/dev/null; true" || true
-run_on "$NODE2" "pkill -9 -f dsmstresstest-debug 2>/dev/null; true" || true
-run_on "$NODE3" "pkill -9 -f dsmstresstest-debug 2>/dev/null; true" || true
+run_on "$NODE1" "pkill -9 -f [d]smstresstest-debug 2>/dev/null; true" || true
+run_on "$NODE2" "pkill -9 -f [d]smstresstest-debug 2>/dev/null; true" || true
+run_on "$NODE3" "pkill -9 -f [d]smstresstest-debug 2>/dev/null; true" || true
 
 check_no_oops "$NODE1" "$DMESG_CURSOR_1" && pass "mesi3: no oops on $NODE1"
 check_no_oops "$NODE2" "$DMESG_CURSOR_2" && pass "mesi3: no oops on $NODE2"

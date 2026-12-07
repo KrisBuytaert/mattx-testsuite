@@ -42,7 +42,7 @@ diag() {
     run_on "$NODE1" "sudo dmesg | grep -E 'RECALL|IMPORT|HIJACK|WORMHOLE|Oops|BUG:|segfault' | tail -12 | cut -c1-170" 2>/dev/null | sed 's/^/    /' || true
     echo "  $NODE2 dmesg (RECALL/EXTRACT/DRAIN/RPC), last 12:"
     run_on "$NODE2" "sudo dmesg | grep -E 'RECALL|RETURN|EXTRACT|DRAIN|RPC|Sending page' | tail -12 | cut -c1-170" 2>/dev/null | sed 's/^/    /' || true
-    echo "  $NODE1 mattx_recv threads:"; run_on "$NODE1" 'for p in $(pgrep -f mattx_recv); do echo "$p $(cat /proc/$p/comm) $(cut -d" " -f3 /proc/$p/stat)"; done' 2>/dev/null | sed 's/^/    /' || true
+    echo "  $NODE1 mattx_recv threads:"; run_on "$NODE1" 'for p in $(pgrep -f "[m]attx_recv"); do echo "$p $(cat /proc/$p/comm) $(cut -d" " -f3 /proc/$p/stat)"; done' 2>/dev/null | sed 's/^/    /' || true
 }
 
 # Did the event counter grow by at least $2 within $3 seconds? (echo the final count)

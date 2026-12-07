@@ -63,7 +63,7 @@ gcc -O1 -o /tmp/ioloop /tmp/ioloop.c" >/dev/null 2>&1
 
 kill_workloads() {
     for n in "$NODE1" "$NODE2"; do
-        rto "$n" "pkill -9 -f 'epoll_threads|servertestpoll|ioloop|nc -w1' 2>/dev/null; pkill -9 -f 'ul-client' 2>/dev/null; true" >/dev/null 2>&1 || true
+        rto "$n" "pkill -9 -f '[e]poll_threads|[s]ervertestpoll|[i]oloop|[n]c -w1' 2>/dev/null; pkill -9 -f '[u]l-client' 2>/dev/null; true" >/dev/null 2>&1 || true
     done
 }
 

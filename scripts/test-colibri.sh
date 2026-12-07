@@ -39,7 +39,7 @@ fail() { echo "[FAIL] $1"; FAIL=$((FAIL+1)); }
 
 stop_engine() {
     for n in "$NODE1" "$NODE2"; do
-        run_on "$n" "sudo pkill -9 -f -- '^python3 ./coli serve'; sudo pkill -9 -f -- '/colibri/c/qwen36'; true" 2>/dev/null || true
+        run_on "$n" "sudo pkill -9 -f -- '^python3 ./coli serve'; sudo pkill -9 -f -- '/colibri/c/[q]wen36'; true" 2>/dev/null || true
     done
 }
 trap stop_engine EXIT INT TERM
@@ -77,7 +77,7 @@ BASE_TPS=$(echo "$BASE" | tot_tps)
 [ "$(echo "$BASE" | wc -l)" -ge 3 ] && pass "colibri: baseline answers on $NODE1 (${BASE_TPS} tok/s)" || { fail "colibri: no baseline answers"; exit 1; }
 
 echo "--- migrating the engine"
-EPID=$(run_on "$NODE1" "pgrep -f '/colibri/c/qwen36' | head -1" 2>/dev/null || true)
+EPID=$(run_on "$NODE1" "pgrep -f '/colibri/c/[q]wen36' | head -1" 2>/dev/null || true)
 [ -n "$EPID" ] || { fail "colibri: engine process not found on $NODE1"; exit 1; }
 RR0=$(run_on "$NODE2" "sudo dmesg | grep -c 'Received READ_REPLY' || true" 2>/dev/null | tail -1)
 do_migrate "colibri qwen36" "$EPID" "$NODE1" "$NODE2" "$NODE2_ID" || true
@@ -107,7 +107,7 @@ fi
 RR1=$(run_on "$NODE2" "sudo dmesg | grep -c 'Received READ_REPLY' || true" 2>/dev/null | tail -1)
 RRN=$(( ${RR1:-0} - ${RR0:-0} ))
 [ "$RRN" -le "$MAX_RR" ] && pass "colibri: $RRN READ_REPLY RPCs while serving (<= $MAX_RR)" || fail "colibri: $RRN READ_REPLY RPCs (> $MAX_RR): the model is read through the home node"
-SPID=$(run_on "$NODE2" "pgrep -f '/colibri/c/qwen36' | head -1" 2>/dev/null || true)
+SPID=$(run_on "$NODE2" "pgrep -f '/colibri/c/[q]wen36' | head -1" 2>/dev/null || true)
 NATIVE=$(run_on "$NODE2" "sudo ls -l /proc/$SPID/fd 2>/dev/null | grep -c '$MODEL' || true" 2>/dev/null | tail -1)
 [ "${NATIVE:-0}" -gt 0 ] && pass "colibri: surrogate holds $NATIVE model files as real files (rebound)" || fail "colibri: no model file is a real file in the surrogate's fd table"
 
