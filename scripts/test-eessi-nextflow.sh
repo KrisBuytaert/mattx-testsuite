@@ -104,10 +104,6 @@ show_migration_dmesg() {
 # but frozen" -- ps aux | grep can't, which silently produced false-positive
 # PASSes before this check existed (see mattx#8 for a case that hid behind
 # exactly this gap).
-process_stat() {
-    local pattern="$1" node="$2"
-    run_on "$node" "ps -eo stat,cmd --no-headers | grep -iE -- '$pattern' | grep -v grep | awk '{print \$1}' | head -1" 2>/dev/null
-}
 
 # Is a process matching pattern actually EXECUTING on this node (STAT other
 # than T=stopped or Z=zombie), as opposed to merely PRESENT?
@@ -269,10 +265,12 @@ NFEOF
         show_both_nodes "baseline, before outbound migration" "nextflow_migtest_payload"
         echo "  Log tail from $NODE1:"
         run_on "$NODE1" "tail -5 $NF_LOG 2>/dev/null || true" | sed 's/^/    /'
-        TICKS_BEFORE=$(run_on "$NODE1" "grep -c '^tick ' $NF_LOG 2>/dev/null || echo 0")
+        TICKS_BEFORE=$(run_on "$NODE1" "grep -c '^tick ' $NF_LOG 2>/dev/null || true"); TICKS_BEFORE=${TICKS_BEFORE:-0}
 
         do_migrate "nextflow task" "$TARGET_PID" "$NODE1" "$NODE2" "$NODE2_ID"
         sleep 8
+        # Not a fixed 8s: the page pump takes 6-11s depending on load (test-7k6).
+        wait_running "nextflow_migtest_payload" "$NODE2" 60 || true
 
         show_both_nodes "immediately after outbound migration ($NODE1 -> $NODE2)" "nextflow_migtest_payload"
         show_migration_dmesg "outbound migration ($NODE1 -> $NODE2)" "$NODE1"
@@ -285,7 +283,7 @@ NFEOF
             sleep 15
             show_both_nodes "15s after outbound migration (settled state)" "nextflow_migtest_payload"
             STAT2=$(process_stat "nextflow_migtest_payload" "$NODE2")
-            TICKS_AFTER=$(run_on "$NODE1" "grep -c '^tick ' $NF_LOG 2>/dev/null || echo 0")
+            TICKS_AFTER=$(run_on "$NODE1" "grep -c '^tick ' $NF_LOG 2>/dev/null || true"); TICKS_AFTER=${TICKS_AFTER:-0}
             if [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]] && [ "$TICKS_AFTER" -le "$TICKS_BEFORE" ]; then
                 fail "nextflow-3: task present and running on $NODE2, but tick count did not advance ($TICKS_BEFORE -> $TICKS_AFTER) -- looks alive but not making progress"
             elif [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]]; then
@@ -319,11 +317,11 @@ NFEOF
                     run_on "$NODE1" "tail -5 $NF_LOG 2>/dev/null || true" | sed 's/^/    /'
                     pass "nextflow-4: task migrated back to $NODE1"
 
-                    TICKS_RETURN=$(run_on "$NODE1" "grep -c '^tick ' $NF_LOG 2>/dev/null || echo 0")
+                    TICKS_RETURN=$(run_on "$NODE1" "grep -c '^tick ' $NF_LOG 2>/dev/null || true"); TICKS_RETURN=${TICKS_RETURN:-0}
                     sleep 15
                     show_both_nodes "15s after return migration (settled state)" "nextflow_migtest_payload"
                     STAT4=$(process_stat "nextflow_migtest_payload" "$NODE1")
-                    TICKS_FINAL=$(run_on "$NODE1" "grep -c '^tick ' $NF_LOG 2>/dev/null || echo 0")
+                    TICKS_FINAL=$(run_on "$NODE1" "grep -c '^tick ' $NF_LOG 2>/dev/null || true"); TICKS_FINAL=${TICKS_FINAL:-0}
                     if [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]] && [ "$TICKS_FINAL" -le "$TICKS_RETURN" ]; then
                         fail "nextflow-4: task present and running on $NODE1, but tick count did not advance ($TICKS_RETURN -> $TICKS_FINAL) -- looks alive but not making progress"
                     elif [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]]; then

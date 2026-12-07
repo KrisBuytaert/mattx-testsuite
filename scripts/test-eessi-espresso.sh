@@ -120,10 +120,6 @@ show_migration_dmesg() {
 # but frozen" -- ps aux | grep can't, which silently produced false-positive
 # PASSes before this check existed (see mattx#8 for a case that hid behind
 # exactly this gap).
-process_stat() {
-    local pattern="$1" node="$2"
-    run_on "$node" "ps -eo stat,cmd --no-headers | grep -iE -- '$pattern' | grep -v grep | awk '{print \$1}' | head -1" 2>/dev/null
-}
 
 # Is a process matching pattern actually EXECUTING on this node (STAT other
 # than T=stopped or Z=zombie), as opposed to merely PRESENT?
@@ -252,7 +248,7 @@ PYEOF
 
     WORKER_PID=$(run_on "$NODE1" \
         "pgrep -P $JOB_PID pypresso 2>/dev/null | head -1 \
-         || pgrep -f espresso_migtest 2>/dev/null | head -1 \
+         || pgrep -f '[e]spresso_migtest' 2>/dev/null | head -1 \
          || echo ''" || true)
     TARGET_PID="${WORKER_PID:-$JOB_PID}"
 
@@ -263,6 +259,8 @@ PYEOF
 
     do_migrate "pypresso (ESPResSo)" "$TARGET_PID" "$NODE1" "$NODE2" "$NODE2_ID"
     sleep 8
+    # Not a fixed 8s: the page pump takes 6-11s depending on load (test-7k6).
+    wait_running "pypresso|espresso_migtest" "$NODE2" 60 || true
 
     show_both_nodes "immediately after outbound migration ($NODE1 -> $NODE2)" "pypresso|espresso_migtest"
     show_threads "pypresso|espresso_migtest" "$NODE1"

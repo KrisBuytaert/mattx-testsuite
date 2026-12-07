@@ -95,10 +95,6 @@ show_migration_dmesg() {
 # but frozen" -- ps aux | grep can't, which silently produced false-positive
 # PASSes before this check existed (see mattx#8 for a case that hid behind
 # exactly this gap).
-process_stat() {
-    local pattern="$1" node="$2"
-    run_on "$node" "ps -eo stat,cmd --no-headers | grep -iE -- '$pattern' | grep -v grep | awk '{print \$1}' | head -1" 2>/dev/null
-}
 
 # Is a process matching pattern actually EXECUTING on this node (STAT other
 # than T=stopped or Z=zombie), as opposed to merely PRESENT?
@@ -350,12 +346,14 @@ EOF
     else
         show_both_nodes "baseline, before outbound migration" "pw\\.x"
         echo "  Log tail from $NODE1 (iteration count so far):"
-        run_on "$NODE1" "grep -c 'iteration #' $QE_WORKDIR/si_mig.out 2>/dev/null || echo 0" | sed 's/^/    iterations: /'
+        run_on "$NODE1" "grep -c 'iteration #' $QE_WORKDIR/si_mig.out 2>/dev/null || true" | sed 's/^/    iterations: /'
 
-        ITERS_BEFORE=$(run_on "$NODE1" "grep -c 'iteration #' $QE_WORKDIR/si_mig.out 2>/dev/null || echo 0")
+        ITERS_BEFORE=$(run_on "$NODE1" "grep -c 'iteration #' $QE_WORKDIR/si_mig.out 2>/dev/null || true"); ITERS_BEFORE=${ITERS_BEFORE:-0}
 
         do_migrate "pw.x" "$PWX_PID" "$NODE1" "$NODE2" "$NODE2_ID"
         sleep 8
+        # Not a fixed 8s: the page pump takes 6-11s depending on load (test-7k6).
+        wait_running "pw\\.x" "$NODE2" 60 || true
 
         show_both_nodes "immediately after outbound migration ($NODE1 -> $NODE2)" "pw\\.x"
         show_migration_dmesg "outbound migration ($NODE1 -> $NODE2)" "$NODE1"
@@ -366,7 +364,7 @@ EOF
             sleep 20
             show_both_nodes "20s after outbound migration (settled state)" "pw\\.x"
             STAT2=$(process_stat "pw\\.x" "$NODE2")
-            ITERS_AFTER=$(run_on "$NODE1" "grep -c 'iteration #' $QE_WORKDIR/si_mig.out 2>/dev/null || echo 0")
+            ITERS_AFTER=$(run_on "$NODE1" "grep -c 'iteration #' $QE_WORKDIR/si_mig.out 2>/dev/null || true"); ITERS_AFTER=${ITERS_AFTER:-0}
             if [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]] && [ "$ITERS_AFTER" -gt "$ITERS_BEFORE" ]; then
                 pass "qe-3: pw.x still running on $NODE2 after 20s (iterations $ITERS_BEFORE -> $ITERS_AFTER)"
 
@@ -395,11 +393,11 @@ EOF
                 if is_actually_running "pw\\.x" "$NODE1"; then
                     pass "qe-4: pw.x migrated back to $NODE1"
 
-                    ITERS_RETURN=$(run_on "$NODE1" "grep -c 'iteration #' $QE_WORKDIR/si_mig.out 2>/dev/null || echo 0")
+                    ITERS_RETURN=$(run_on "$NODE1" "grep -c 'iteration #' $QE_WORKDIR/si_mig.out 2>/dev/null || true"); ITERS_RETURN=${ITERS_RETURN:-0}
                     sleep 20
                     show_both_nodes "20s after return migration (settled state)" "pw\\.x"
                     STAT4=$(process_stat "pw\\.x" "$NODE1")
-                    ITERS_FINAL=$(run_on "$NODE1" "grep -c 'iteration #' $QE_WORKDIR/si_mig.out 2>/dev/null || echo 0")
+                    ITERS_FINAL=$(run_on "$NODE1" "grep -c 'iteration #' $QE_WORKDIR/si_mig.out 2>/dev/null || true"); ITERS_FINAL=${ITERS_FINAL:-0}
                     if [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]] && [ "$ITERS_FINAL" -gt "$ITERS_RETURN" ]; then
                         pass "qe-4: pw.x still running on $NODE1 after 20s (round trip complete, iterations $ITERS_RETURN -> $ITERS_FINAL)"
                     elif [ -n "$STAT4" ]; then

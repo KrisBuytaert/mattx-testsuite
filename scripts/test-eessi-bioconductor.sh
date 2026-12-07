@@ -114,10 +114,6 @@ show_migration_dmesg() {
 # but frozen" -- ps aux | grep can't, which silently produced false-positive
 # PASSes before this check existed (see mattx#8 for a case that hid behind
 # exactly this gap).
-process_stat() {
-    local pattern="$1" node="$2"
-    run_on "$node" "ps -eo stat,cmd --no-headers | grep -iE -- '$pattern' | grep -v grep | awk '{print \$1}' | head -1" 2>/dev/null
-}
 
 # Is a process matching pattern actually EXECUTING on this node (STAT other
 # than T=stopped or Z=zombie), as opposed to merely PRESENT?
@@ -277,10 +273,12 @@ REOF
         show_both_nodes "baseline, before outbound migration" "bioconductor_migtest"
         echo "  Log tail from $NODE1:"
         run_on "$NODE1" "tail -5 /tmp/bioconductor_migtest.log 2>/dev/null || true" | sed 's/^/    /'
-        TICKS_BEFORE=$(run_on "$NODE1" "grep -c '^tick ' /tmp/bioconductor_migtest.log 2>/dev/null || echo 0")
+        TICKS_BEFORE=$(run_on "$NODE1" "grep -c '^tick ' /tmp/bioconductor_migtest.log 2>/dev/null || true"); TICKS_BEFORE=${TICKS_BEFORE:-0}
 
         do_migrate "bioconductor_migtest" "$JOB_PID" "$NODE1" "$NODE2" "$NODE2_ID"
         sleep 8
+        # Not a fixed 8s: the page pump takes 6-11s depending on load (test-7k6).
+        wait_running "bioconductor_migtest" "$NODE2" 60 || true
 
         show_both_nodes "immediately after outbound migration ($NODE1 -> $NODE2)" "bioconductor_migtest"
         show_migration_dmesg "outbound migration ($NODE1 -> $NODE2)" "$NODE1"
@@ -293,7 +291,7 @@ REOF
             sleep 15
             show_both_nodes "15s after outbound migration (settled state)" "bioconductor_migtest"
             STAT2=$(process_stat "bioconductor_migtest" "$NODE2")
-            TICKS_AFTER=$(run_on "$NODE1" "grep -c '^tick ' /tmp/bioconductor_migtest.log 2>/dev/null || echo 0")
+            TICKS_AFTER=$(run_on "$NODE1" "grep -c '^tick ' /tmp/bioconductor_migtest.log 2>/dev/null || true"); TICKS_AFTER=${TICKS_AFTER:-0}
             if [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]] && [ "$TICKS_AFTER" -le "$TICKS_BEFORE" ]; then
                 fail "bioconductor-3: bioconductor_migtest present and running on $NODE2, but tick count did not advance ($TICKS_BEFORE -> $TICKS_AFTER) -- looks alive but not making progress"
             elif [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]]; then
@@ -326,11 +324,11 @@ REOF
                     run_on "$NODE1" "tail -5 /tmp/bioconductor_migtest.log 2>/dev/null || true" | sed 's/^/    /'
                     pass "bioconductor-4: bioconductor_migtest migrated back to $NODE1"
 
-                    TICKS_RETURN=$(run_on "$NODE1" "grep -c '^tick ' /tmp/bioconductor_migtest.log 2>/dev/null || echo 0")
+                    TICKS_RETURN=$(run_on "$NODE1" "grep -c '^tick ' /tmp/bioconductor_migtest.log 2>/dev/null || true"); TICKS_RETURN=${TICKS_RETURN:-0}
                     sleep 15
                     show_both_nodes "15s after return migration (settled state)" "bioconductor_migtest"
                     STAT4=$(process_stat "bioconductor_migtest" "$NODE1")
-                    TICKS_FINAL=$(run_on "$NODE1" "grep -c '^tick ' /tmp/bioconductor_migtest.log 2>/dev/null || echo 0")
+                    TICKS_FINAL=$(run_on "$NODE1" "grep -c '^tick ' /tmp/bioconductor_migtest.log 2>/dev/null || true"); TICKS_FINAL=${TICKS_FINAL:-0}
                     if [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]] && [ "$TICKS_FINAL" -le "$TICKS_RETURN" ]; then
                         fail "bioconductor-4: bioconductor_migtest present and running on $NODE1, but tick count did not advance ($TICKS_RETURN -> $TICKS_FINAL) -- looks alive but not making progress"
                     elif [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]]; then

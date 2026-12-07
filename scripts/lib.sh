@@ -293,8 +293,23 @@ check_no_oops() {
 # PASSes before this check existed (see mattx#8 for a case that hid behind
 # exactly this gap).
 process_stat() {
+    # Sample 8x over ~2s: a Surrogate briefly enters STAT=T during wormhole
+    # RPCs (~1/3 of single samples), so one sample reports a healthy job as
+    # stopped. Report the first non-T/Z state seen, else the first state.
     local pattern="$1" node="$2"
-    run_on "$node" "ps -eo stat,cmd --no-headers | grep -iE -- '$pattern' | grep -v grep | awk '{print \$1}' | head -1" 2>/dev/null
+    run_on "$node" "for i in 1 2 3 4 5 6 7 8; do ps -eo stat,cmd --no-headers | grep -iE -- '$pattern' | grep -v grep | awk '{print \$1}' | head -1; sleep 0.25; done | awk 'NF{ if (\$1 !~ /^[TZ]/) {print; found=1; exit} else if (!first) first=\$1 } END{ if (!found && first) print first }'" 2>/dev/null
+}
+
+# Poll (up to $3 s, default 120) until a process matching pattern is actually
+# executing on node. A fixed sleep after `migrate` is wrong: the page pump of
+# a big process (~150-230k pages) takes 6-11s depending on load.
+wait_running() {
+    local pattern="$1" node="$2" max="${3:-120}" i
+    for ((i = 0; i < max; i += 2)); do
+        is_actually_running "$pattern" "$node" && return 0
+        sleep 2
+    done
+    return 1
 }
 
 # Is a process matching pattern actually EXECUTING on this node (STAT other

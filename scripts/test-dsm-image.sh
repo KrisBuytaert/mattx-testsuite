@@ -130,8 +130,8 @@ for TOOL in $TOOLS; do
             FIRST=$(run_on "$NODE1" "cmp $WORK/in.bmp $WORK/output_dsm_test.bmp 2>&1 | head -1" || true)
             fail "dsm-image/$TOOL: output differs from the input ($DIFF bytes differ; $FIRST; chunk = byte/4096)"
         fi
-        N2PAINT=$(run_on "$NODE1" "grep -c \"Node $NODE2_ID\\] Painted\" $WORK/$TOOL.log" || echo 0)
-        N1PAINT=$(run_on "$NODE1" "grep -c 'Painted chunk' $WORK/$TOOL.log" || echo 0)
+        N2PAINT=$(run_on "$NODE1" "grep -c \"Node $NODE2_ID\\] Painted\" $WORK/$TOOL.log" || true); N2PAINT=${N2PAINT:-0}
+        N1PAINT=$(run_on "$NODE1" "grep -c 'Painted chunk' $WORK/$TOOL.log" || true); N1PAINT=${N1PAINT:-0}
         if [ "${N2PAINT:-0}" -gt 0 ]; then
             pass "dsm-image/$TOOL: $N2PAINT of $N1PAINT chunks were painted on $NODE2 (node $NODE2_ID)"
         else

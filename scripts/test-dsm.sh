@@ -194,7 +194,7 @@ PID=$(run_on "$NODE1" "pgrep -P $MGR" || true)
 if [[ "$PID" =~ ^[0-9]+$ ]]; then
     PRE_SEQ=$(loop_sequence "/tmp/dsmtest.log")
     LAST_PRE=$(echo "$PRE_SEQ" | tail -1)
-    echo "  Loops completed before migration: $(echo "$PRE_SEQ" | grep -c .) (last: $LAST_PRE)"
+    echo "  Loops completed before migration: $(echo "$PRE_SEQ" | grep -c . || true) (last: $LAST_PRE)"
     show_both_nodes "baseline, before migration" "dsmtest"
 
     do_migrate "dsmtest" "$PID" "$NODE1" "$NODE2" "$NODE2_ID"

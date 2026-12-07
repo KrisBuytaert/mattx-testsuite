@@ -134,10 +134,6 @@ show_migration_dmesg() {
 # but frozen" -- ps aux | grep can't, which silently produced false-positive
 # PASSes before this check existed (see mattx#8 for a case that hid behind
 # exactly this gap).
-process_stat() {
-    local pattern="$1" node="$2"
-    run_on "$node" "ps -eo stat,cmd --no-headers | grep -iE -- '$pattern' | grep -v grep | awk '{print \$1}' | head -1" 2>/dev/null
-}
 
 # Is a process matching pattern actually EXECUTING on this node (STAT other
 # than T=stopped or Z=zombie), as opposed to merely PRESENT?
@@ -292,6 +288,8 @@ else
 
         do_migrate "gmx mdrun" "$GMX_PID" "$NODE1" "$NODE2" "$NODE2_ID"
         sleep 8
+        # Not a fixed 8s: the page pump takes 6-11s depending on load (test-7k6).
+        wait_running "gmx mdrun" "$NODE2" 60 || true
 
         show_both_nodes "immediately after outbound migration ($NODE1 -> $NODE2)" "gmx mdrun"
         show_threads "gmx mdrun" "$NODE1"

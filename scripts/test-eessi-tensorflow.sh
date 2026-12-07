@@ -129,10 +129,6 @@ show_migration_dmesg() {
 # but frozen" -- ps aux | grep can't, which silently produced false-positive
 # PASSes before this check existed (see mattx#8 for a case that hid behind
 # exactly this gap).
-process_stat() {
-    local pattern="$1" node="$2"
-    run_on "$node" "ps -eo stat,cmd --no-headers | grep -iE -- '$pattern' | grep -v grep | awk '{print \$1}' | head -1" 2>/dev/null
-}
 
 # Is a process matching pattern actually EXECUTING on this node (STAT other
 # than T=stopped or Z=zombie), as opposed to merely PRESENT?
@@ -307,7 +303,7 @@ PYEOF
         show_threads "tensorflow_migtest" "$NODE1"
         echo "  Log tail from $NODE1:"
         run_on "$NODE1" "tail -5 /tmp/tensorflow_migtest.log 2>/dev/null || true" | sed 's/^/    /'
-        EPOCHS_BEFORE=$(run_on "$NODE1" "grep -c '^epoch ' /tmp/tensorflow_migtest.log 2>/dev/null || echo 0")
+        EPOCHS_BEFORE=$(run_on "$NODE1" "grep -c '^epoch ' /tmp/tensorflow_migtest.log 2>/dev/null || true"); EPOCHS_BEFORE=${EPOCHS_BEFORE:-0}
 
         do_migrate "tensorflow_migtest" "$JOB_PID" "$NODE1" "$NODE2" "$NODE2_ID"
         sleep 20
@@ -324,7 +320,7 @@ PYEOF
             sleep 15
             show_both_nodes "15s after outbound migration (settled state)" "tensorflow_migtest"
             STAT2=$(process_stat "tensorflow_migtest" "$NODE2")
-            EPOCHS_AFTER=$(run_on "$NODE1" "grep -c '^epoch ' /tmp/tensorflow_migtest.log 2>/dev/null || echo 0")
+            EPOCHS_AFTER=$(run_on "$NODE1" "grep -c '^epoch ' /tmp/tensorflow_migtest.log 2>/dev/null || true"); EPOCHS_AFTER=${EPOCHS_AFTER:-0}
             if [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]] && [ "$EPOCHS_AFTER" -le "$EPOCHS_BEFORE" ]; then
                 fail "tensorflow-3: training loop present and running on $NODE2, but epoch count did not advance ($EPOCHS_BEFORE -> $EPOCHS_AFTER) -- looks alive but not making progress"
             elif [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]]; then
@@ -358,11 +354,11 @@ PYEOF
                     run_on "$NODE1" "tail -5 /tmp/tensorflow_migtest.log 2>/dev/null || true" | sed 's/^/    /'
                     pass "tensorflow-4: training loop migrated back to $NODE1"
 
-                    EPOCHS_RETURN=$(run_on "$NODE1" "grep -c '^epoch ' /tmp/tensorflow_migtest.log 2>/dev/null || echo 0")
+                    EPOCHS_RETURN=$(run_on "$NODE1" "grep -c '^epoch ' /tmp/tensorflow_migtest.log 2>/dev/null || true"); EPOCHS_RETURN=${EPOCHS_RETURN:-0}
                     sleep 15
                     show_both_nodes "15s after return migration (settled state)" "tensorflow_migtest"
                     STAT4=$(process_stat "tensorflow_migtest" "$NODE1")
-                    EPOCHS_FINAL=$(run_on "$NODE1" "grep -c '^epoch ' /tmp/tensorflow_migtest.log 2>/dev/null || echo 0")
+                    EPOCHS_FINAL=$(run_on "$NODE1" "grep -c '^epoch ' /tmp/tensorflow_migtest.log 2>/dev/null || true"); EPOCHS_FINAL=${EPOCHS_FINAL:-0}
                     if [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]] && [ "$EPOCHS_FINAL" -le "$EPOCHS_RETURN" ]; then
                         fail "tensorflow-4: training loop present and running on $NODE1, but epoch count did not advance ($EPOCHS_RETURN -> $EPOCHS_FINAL) -- looks alive but not making progress"
                     elif [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]]; then

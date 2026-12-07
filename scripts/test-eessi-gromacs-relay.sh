@@ -91,10 +91,6 @@ show_migration_dmesg() {
     fi
 }
 
-process_stat() {
-    local pattern="$1" node="$2"
-    run_on "$node" "ps -eo stat,cmd --no-headers | grep -iE -- '$pattern' | grep -v grep | awk '{print \$1}' | head -1" 2>/dev/null
-}
 
 is_actually_running() {
     local pattern="$1" node="$2"

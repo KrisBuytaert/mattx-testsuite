@@ -103,10 +103,6 @@ show_migration_dmesg() {
 # but frozen" -- ps aux | grep can't, which silently produced false-positive
 # PASSes before this check existed (see mattx#8 for a case that hid behind
 # exactly this gap).
-process_stat() {
-    local pattern="$1" node="$2"
-    run_on "$node" "ps -eo stat,cmd --no-headers | grep -iE -- '$pattern' | grep -v grep | awk '{print \$1}' | head -1" 2>/dev/null
-}
 
 # Is a process matching pattern actually EXECUTING on this node (STAT other
 # than T=stopped or Z=zombie), as opposed to merely PRESENT?
@@ -222,7 +218,7 @@ if run_on "$NODE1" "
     timeout 120 simpleFoam 2>&1 | tee log.simpleFoam
     grep -q '^Time = ' log.simpleFoam
 " 2>&1; then
-    ITERS=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_smoke/log.simpleFoam 2>/dev/null || echo 0")
+    ITERS=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_smoke/log.simpleFoam 2>/dev/null || true"); ITERS=${ITERS:-0}
     pass "openfoam-2: pitzDaily smoke test completed on $NODE1 ($ITERS time steps)"
 else
     fail "openfoam-2: pitzDaily smoke test failed or timed out on $NODE1"
@@ -278,12 +274,14 @@ else
         run_on "$NODE1" "tail -20 $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || true" | sed 's/^/    /'
     else
         show_both_nodes "baseline, before outbound migration" "foamRun|simpleFoam"
-        ITERS_BEFORE=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || echo 0")
+        ITERS_BEFORE=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || true"); ITERS_BEFORE=${ITERS_BEFORE:-0}
         echo "  Log tail from $NODE1 (time steps so far: $ITERS_BEFORE):"
         run_on "$NODE1" "tail -5 $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || true" | sed 's/^/    /'
 
         do_migrate "simpleFoam" "$SFOAM_PID" "$NODE1" "$NODE2" "$NODE2_ID"
         sleep 8
+        # Not a fixed 8s: the page pump takes 6-11s depending on load (test-7k6).
+        wait_running "foamRun|simpleFoam" "$NODE2" 60 || true
 
         show_both_nodes "immediately after outbound migration ($NODE1 -> $NODE2)" "foamRun|simpleFoam"
         show_migration_dmesg "outbound migration ($NODE1 -> $NODE2)" "$NODE1"
@@ -294,7 +292,7 @@ else
             sleep 20
             show_both_nodes "20s after outbound migration (settled state)" "foamRun|simpleFoam"
             STAT2=$(process_stat "foamRun|simpleFoam" "$NODE2")
-            ITERS_AFTER=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || echo 0")
+            ITERS_AFTER=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || true"); ITERS_AFTER=${ITERS_AFTER:-0}
             if [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]] && [ "$ITERS_AFTER" -gt "$ITERS_BEFORE" ]; then
                 pass "openfoam-3: simpleFoam still running on $NODE2 after 20s (time steps $ITERS_BEFORE -> $ITERS_AFTER)"
 
@@ -323,11 +321,11 @@ else
                 if is_actually_running "foamRun|simpleFoam" "$NODE1"; then
                     pass "openfoam-4: simpleFoam migrated back to $NODE1"
 
-                    ITERS_RETURN=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || echo 0")
+                    ITERS_RETURN=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || true"); ITERS_RETURN=${ITERS_RETURN:-0}
                     sleep 20
                     show_both_nodes "20s after return migration (settled state)" "foamRun|simpleFoam"
                     STAT4=$(process_stat "foamRun|simpleFoam" "$NODE1")
-                    ITERS_FINAL=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || echo 0")
+                    ITERS_FINAL=$(run_on "$NODE1" "grep -c '^Time = ' $OPENFOAM_WORKDIR/pitzDaily_mig/log.simpleFoam_mig 2>/dev/null || true"); ITERS_FINAL=${ITERS_FINAL:-0}
                     if [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]] && [ "$ITERS_FINAL" -gt "$ITERS_RETURN" ]; then
                         pass "openfoam-4: simpleFoam still running on $NODE1 after 20s (round trip complete, time steps $ITERS_RETURN -> $ITERS_FINAL)"
                     elif [ -n "$STAT4" ]; then

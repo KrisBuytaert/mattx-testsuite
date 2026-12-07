@@ -108,7 +108,7 @@ start_master() {
         disown"
 }
 spawned() { run_on "$NODE1" "grep -c 'Spawning' $WORK/mpichess.log 2>/dev/null; grep -oP 'Spawning \K[0-9]+' $WORK/mpichess.log 2>/dev/null | head -1" 2>/dev/null | tail -1; }
-scores()  { run_on "$NODE1" "grep -c 'Received score' $WORK/mpichess.log 2>/dev/null" 2>/dev/null || echo 0; }
+scores()  { local n; n=$(run_on "$NODE1" "grep -c 'Received score' $WORK/mpichess.log 2>/dev/null" 2>/dev/null || true); echo "${n:-0}"; }
 cnt() { run_on "$1" "pgrep -x $2 | wc -l" 2>/dev/null | tail -1; }
 where() { # master and clients per node
     for n in "$NODE1" "$NODE2"; do echo "    $n: master=$(cnt "$n" mpichess) clients=$(cnt "$n" mpichess-client)"; done
