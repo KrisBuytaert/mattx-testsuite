@@ -312,6 +312,11 @@ else
         show_both_nodes "baseline, before migration" "mpitest"
 
         do_migrate "mpitest-client" "$TARGET_PID" "$NODE1" "$NODE2" "$NODE2_ID"
+        if migration_landed "$TARGET_PID" "$NODE1" "$NODE2" "$NODE2_ID" 30; then
+            echo "  kernel confirms PID $TARGET_PID migrated to node $NODE2_ID"
+        else
+            fail "mpi-3: PID $TARGET_PID never registered as migrated to node $NODE2_ID: the progress check below would pass without a migration"
+        fi
 
         # Poll rather than a single flat sleep: a client that advances by
         # just one more count then permanently stalls would slip past a

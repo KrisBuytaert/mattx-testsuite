@@ -76,6 +76,11 @@ else
         if N=$(grows "$N0" 3 20); then
             pass "epoll-1: $N events on $NODE1 before the migration"
             mattx_migrate "$NODE1" "$PID" "$NODE2_ID"
+            if migration_landed "$PID" "$NODE1" "$NODE2" "$NODE2_ID" 30; then
+                pass "epoll-1b: the kernel registered PID $PID as migrated to node $NODE2_ID"
+            else
+                fail "epoll-1b: PID $PID never showed up as migrated ($NODE1 /proc/mattx/remote, $NODE2 /proc/mattx/guests): the events below prove nothing"
+            fi
             sleep 6
             B=$(events); B=${B:-0}
             if N=$(grows "$B" 10 30); then

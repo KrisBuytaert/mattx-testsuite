@@ -198,6 +198,11 @@ if [[ "$PID" =~ ^[0-9]+$ ]]; then
     show_both_nodes "baseline, before migration" "dsmtest"
 
     do_migrate "dsmtest" "$PID" "$NODE1" "$NODE2" "$NODE2_ID"
+    if migration_landed "$PID" "$NODE1" "$NODE2" "$NODE2_ID" 30; then
+        echo "  kernel confirms PID $PID migrated to node $NODE2_ID"
+    else
+        fail "dsm: PID $PID never registered as migrated to node $NODE2_ID: a clean finish below would not prove DSM across nodes"
+    fi
 
     echo "  Waiting up to 130s more for completion on whichever node it lands on..."
     DONE=0

@@ -164,6 +164,10 @@ for P in $PIDS; do
     mattx_migrate "$NODE1" "$P" "$NODE2_ID" >/dev/null 2>&1 && MOVED=$((MOVED+1)) || true
 done
 echo "  asked for $MOVED migrations"; sleep 5; where
+# how many of them did the kernel really register? (the write to /proc/mattx/admin "succeeds" regardless)
+LANDED=$(run_on "$NODE1" "grep -c ':${NODE2_ID}\$' /proc/mattx/remote" 2>/dev/null | tail -1); LANDED=${LANDED:-0}
+echo "  kernel registered $LANDED clients as migrated to node $NODE2_ID"
+[ "$LANDED" -ge 1 ] || echo "  WARNING: no client registered as migrated"
 if SECS=$(wait_move); then
     echo "  move after ${SECS}s"; MOVE_OK=1
 else
@@ -171,7 +175,7 @@ else
 fi
 NS=$(scores); echo "  scores received: $NS of ${N:-?}"; where
 RC=$(finish)
-if [ "$MOVE_OK" -eq 1 ] && [ "${NS:-0}" -ge "${N:-1}" ]; then
+if [ "$MOVE_OK" -eq 1 ] && [ "$LANDED" -ge 1 ] && [ "${NS:-0}" -ge "${N:-1}" ]; then
     pass "mpichess-3: master played a move with $MOVED migrated clients, all $NS scores arrived (mpirun rc=$RC)"
 else
     fail "mpichess-3: move=$MOVE_OK, scores $NS of ${N:-?} after ${SECS}s with $MOVED migrated clients (mpirun rc=$RC)"

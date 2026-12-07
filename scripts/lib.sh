@@ -312,6 +312,25 @@ wait_running() {
     return 1
 }
 
+# Did the migration of $pid really land? Authoritative kernel state, not ps:
+#   home node   /proc/mattx/remote  lists "orig_pid:target_node_id"
+#   target node /proc/mattx/guests  lists "local_pid:home_node_id"
+# A `migrate` write to /proc/mattx/admin "succeeds" from the shell even when the
+# kernel refuses (e.g. MAX_VMAS, bad pid), so the exit status proves nothing.
+# Usage: migration_landed <pid> <home-node> <target-node> <target-node-id> [max-seconds=30]
+# Returns 0 once both sides agree, 1 on timeout.
+migration_landed() {
+    local pid="$1" home="$2" target="$3" tid="$4" max="${5:-30}" i
+    for ((i = 0; i < max; i += 2)); do
+        if run_on "$home" "grep -qx '${pid}:${tid}' /proc/mattx/remote" 2>/dev/null \
+           && run_on "$target" "grep -q . /proc/mattx/guests" 2>/dev/null; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
 # Is a process matching pattern actually EXECUTING on this node (STAT other
 # than T=stopped or Z=zombie), as opposed to merely PRESENT?
 is_actually_running() {

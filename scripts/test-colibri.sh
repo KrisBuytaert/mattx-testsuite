@@ -81,6 +81,9 @@ EPID=$(run_on "$NODE1" "pgrep -f '/colibri/c/[q]wen36' | head -1" 2>/dev/null ||
 [ -n "$EPID" ] || { fail "colibri: engine process not found on $NODE1"; exit 1; }
 RR0=$(run_on "$NODE2" "sudo dmesg | grep -c 'Received READ_REPLY' || true" 2>/dev/null | tail -1)
 do_migrate "colibri qwen36" "$EPID" "$NODE1" "$NODE2" "$NODE2_ID" || true
+migration_landed "$EPID" "$NODE1" "$NODE2" "$NODE2_ID" 60 \
+    && pass "colibri: kernel registered engine PID $EPID as migrated to node $NODE2_ID" \
+    || fail "colibri: engine PID $EPID never registered as migrated (/proc/mattx/remote on $NODE1)"
 HOSTED=0
 for _ in $(seq 1 60); do
     sleep 5
