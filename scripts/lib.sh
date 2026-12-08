@@ -321,6 +321,15 @@ wait_running() {
 # kernel refuses (e.g. MAX_VMAS, bad pid), so the exit status proves nothing.
 # Usage: migration_landed <pid> <home-node> <target-node> <target-node-id> [max-seconds=30]
 # Returns 0 once both sides agree, 1 on timeout.
+# Is <pid> back home on <node>: alive (not stopped/zombie, i.e. not a frozen Deputy) and no longer listed as migrated away
+# in /proc/mattx/remote? `ps aux | grep migtest` also matches the Manager and a Deputy stuck in T.
+process_home() {
+    local node="$1" pid="$2" st
+    st=$(run_on "$node" "ps -o stat= -p ${pid} 2>/dev/null | head -1" 2>/dev/null | tr -d ' ') || true
+    [ -n "$st" ] && [[ "$st" != T* && "$st" != Z* ]] || return 1
+    ! run_on "$node" "grep -q '^${pid}:' /proc/mattx/remote" 2>/dev/null
+}
+
 migration_landed() {
     local pid="$1" home="$2" target="$3" tid="$4" max="${5:-30}" i
     for ((i = 0; i < max; i += 2)); do

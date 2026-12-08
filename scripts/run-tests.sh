@@ -237,8 +237,8 @@ if [[ "$PID" =~ ^[0-9]+$ ]]; then
     echo "  After return migration:"
     show_location "migtest" "$NODE1"
 
-    run_on "$NODE1" "ps aux" | grep -q "[m]igtest" && \
-        pass "test1: migtest returned to $NODE1" || fail "test1: migtest not back on $NODE1"
+    process_home "$NODE1" "$PID" && \
+        pass "test1: migtest (PID $PID) returned to $NODE1" || fail "test1: migtest PID $PID not back on $NODE1 (stopped, gone, or still listed in /proc/mattx/remote)"
 else
     fail "test1: migtest worker did not start"
 fi
@@ -349,7 +349,7 @@ if [[ "$STRESS_PID" =~ ^[0-9]+$ ]]; then
         echo "  -- Cycle $i/5 --"
         do_migrate "migtest" "$STRESS_PID" "$NODE1" "$NODE2" "$NODE2_ID"
         sleep 6
-        if run_on "$NODE2" "ps aux" | grep -q "[m]igtest"; then
+        if migration_landed "$STRESS_PID" "$NODE1" "$NODE2" "$NODE2_ID" 10; then
             show_location "migtest" "$NODE2"
             pass "test3: cycle $i forward — migtest on $NODE2"
         else
@@ -359,7 +359,7 @@ if [[ "$STRESS_PID" =~ ^[0-9]+$ ]]; then
 
         do_migrate "migtest" "$STRESS_PID" "$NODE1" "$NODE1" "home" "$NODE2"
         sleep 6
-        if run_on "$NODE1" "ps aux" | grep -q "[m]igtest"; then
+        if process_home "$NODE1" "$STRESS_PID"; then
             show_location "migtest" "$NODE1"
             pass "test3: cycle $i return — migtest back on $NODE1"
         else
@@ -368,7 +368,7 @@ if [[ "$STRESS_PID" =~ ^[0-9]+$ ]]; then
         fi
     done
 
-    run_on "$NODE1" "ps aux" | grep -q "[m]igtest" && \
+    process_home "$NODE1" "$STRESS_PID" && \
         pass "test3: migtest alive after 5 full cycles" || fail "test3: process died during pingpong"
 else
     fail "test3: migtest worker did not start"

@@ -92,7 +92,7 @@ for _ in $(seq 1 60); do
     [ "$(run_on "$NODE1" 'wc -l < /tmp/manyfds.out' 2>/dev/null | tail -1)" -ge $((PRE + 10)) ] && break
 done
 HOSTED=$(run_on "$NODE2" "pgrep -fc '[m]anyfds-prog.py' || true" 2>/dev/null | tail -1)
-[ "${HOSTED:-0}" -gt 0 ] && pass "manyfds: process with $N open files hosted on $NODE2" || fail "manyfds: migration did not happen (process still on $NODE1 or gone)"
+[ "${HOSTED:-0}" -gt 0 ] && pass "manyfds: process with $N open files hosted on $NODE2" || { fail "manyfds: migration did not happen (process still on $NODE1 or gone); the checks below would prove nothing"; exit 1; }
 
 OUT=$(run_on "$NODE1" "cat /tmp/manyfds.out")
 POSTLINES=$(echo "$OUT" | tail -n +$((PRE + 1)))

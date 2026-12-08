@@ -281,10 +281,11 @@ else
                 pass "gromacs-chain-3: mattx-admin correctly refused the unsupported $NODE2 -> $NODE3 direct hop (exit $LEG2_RC) -- see CHANGELOG.md Known Issues"
                 echo "  ► Chain cannot continue past leg 2 under mattx-admin (by design). Recalling the job home from $NODE2 to leave a clean cluster state..."
                 RECALL_RC=0
-                do_migrate "gmx mdrun" "$SURROGATE_PID_N2" "$NODE2" "$NODE2" "home" "$NODE2" || RECALL_RC=$?
+                # recall is issued on the HOME node with the ORIGINAL pid (the Surrogate pid on $NODE2 is not a Deputy there)
+                do_migrate "gmx mdrun" "$GMX_PID" "$NODE1" "$NODE1" "home" "$NODE2" || RECALL_RC=$?
                 sleep 8
                 if [ "$RECALL_RC" -ne 0 ] || ! is_actually_running "gmx mdrun" "$NODE1"; then
-                    fail "gromacs-chain-4: cleanup recall of PID $SURROGATE_PID_N2 from $NODE2 back to $NODE1 failed after the expected leg-2 refusal"
+                    fail "gromacs-chain-4: cleanup recall of PID $GMX_PID (Surrogate $SURROGATE_PID_N2 on $NODE2) back to $NODE1 failed after the expected leg-2 refusal"
                 else
                     pass "gromacs-chain-4: cleanly recalled home to $NODE1 after the expected leg-2 refusal (no chain attempted, by design)"
                 fi

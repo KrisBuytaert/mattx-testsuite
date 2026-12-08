@@ -82,7 +82,7 @@ for _ in $(seq 1 10); do
     HOSTED=$(run_on "$NODE2" "pgrep -fc 'preadspeed-prog[.]py' || true" 2>/dev/null | tail -1)
     [ "${HOSTED:-0}" -gt 0 ] && break
 done
-[ "${HOSTED:-0}" -gt 0 ] && pass "preadspeed: process hosted on $NODE2" || fail "preadspeed: migration did not happen"
+[ "${HOSTED:-0}" -gt 0 ] && pass "preadspeed: process hosted on $NODE2" || { fail "preadspeed: migration did not happen; the checks below would prove nothing"; exit 1; }
 
 for _ in $(seq 1 "$WAIT"); do
     sleep 1

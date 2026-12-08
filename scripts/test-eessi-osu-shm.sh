@@ -222,6 +222,11 @@ WRAPEOF
         run_on "$NODE1" "tail -5 /tmp/osu_shm_migtest.log 2>/dev/null || true" | sed 's/^/    /'
 
         do_migrate "osu_latency rank (shared-memory peer)" "$TARGET_PID" "$NODE1" "$NODE2" "$NODE2_ID"
+        if migration_landed "$TARGET_PID" "$NODE1" "$NODE2" "$NODE2_ID" 30; then
+            pass "osu-shm-3a: the kernel registered rank PID $TARGET_PID as migrated to node $NODE2_ID"
+        else
+            fail "osu-shm-3a: rank PID $TARGET_PID never showed up as migrated ($NODE1 /proc/mattx/remote, $NODE2 /proc/mattx/guests): the round below proves nothing"
+        fi
 
         echo "  Polling up to ${POLL_TIMEOUT}s for round $INFLIGHT_ROUND to post ROUND_END..."
         ELAPSED=0

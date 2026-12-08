@@ -85,7 +85,7 @@ for _ in $(seq 1 45); do
 done
 
 HOSTED=$(run_on "$NODE2" "pgrep -fc '[f]ileoffset-prog.py' || true" 2>/dev/null | tail -1)
-[ "${HOSTED:-0}" -gt 0 ] && pass "fileoffset: process hosted on $NODE2" || fail "fileoffset: migration did not happen"
+[ "${HOSTED:-0}" -gt 0 ] && pass "fileoffset: process hosted on $NODE2" || { fail "fileoffset: migration did not happen; the checks below would prove nothing"; exit 1; }
 
 # stderr: lines 1..K in order, none overwritten, and K well beyond the lines written before the migration
 LOG=$(run_on "$NODE1" "cat /tmp/fileoffset.err")

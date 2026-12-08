@@ -81,7 +81,10 @@ for MODE in $MODES; do
     for P in $PIDS; do
         i=$((i+1)); [ $((i % 2)) -eq 0 ] || continue
         [ "$MIGRATE" = 0 ] && continue
-        do_migrate "dsmatomic $MODE worker" "$P" "$NODE1" "$NODE2" "$NODE2_ID" && MOVED=$((MOVED+1))
+        do_migrate "dsmatomic $MODE worker" "$P" "$NODE1" "$NODE2" "$NODE2_ID"
+        # count only workers the kernel registered as migrated (/proc/mattx/remote + guests), not commands issued
+        if migration_landed "$P" "$NODE1" "$NODE2" "$NODE2_ID" 20; then MOVED=$((MOVED+1))
+        else echo "  worker $P never showed up as migrated"; fi
     done
     echo "  migrated $MOVED of $WORKERS workers"
     if [ "$MOVED" -eq 0 ] && [ "$MIGRATE" != 0 ]; then fail "dsm-atomic/$MODE: no worker could be migrated, nothing crosses nodes"; cleanup; continue; fi

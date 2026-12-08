@@ -56,6 +56,9 @@ else
         echo "  worker PID $PID (still in its 15 s startup sleep, no threads yet)"
         do_migrate() { mattx_migrate "$1" "$2" "$3"; }
         do_migrate "$NODE1" "$PID" "$NODE2_ID"
+        migration_landed "$PID" "$NODE1" "$NODE2" "$NODE2_ID" 30 \
+            && pass "threads-1a: the kernel registered PID $PID as migrated to node $NODE2_ID" \
+            || fail "threads-1a: PID $PID never showed up as migrated ($NODE1 /proc/mattx/remote, $NODE2 /proc/mattx/guests)"
         sleep 5
         T2=$(run_on "$NODE2" "ps -eLo comm | grep -cx threadtest" || true)
         [ "${T2:-0}" -ge 1 ] && pass "threads-1: worker migrated to $NODE2 before it spawned its threads" \
