@@ -19,6 +19,9 @@ BASE="${CDVIZ_REPORT_URL_BASE:-https://krisbuytaert.be/mattx-test-reports/runs}"
 STATE=reports/.cdevents-sent
 # sha -> commit time, for the artifact.published event (GitHub API lookups are cached here)
 export MATTX_COMMIT_TIMES="${MATTX_COMMIT_TIMES:-reports/.commit-times.json}"
+# ... read from the runner's MattX clone first (the CI checks out the tested commit there, no network needed);
+# the GitHub API (60 requests/hour unauthenticated) is only the fallback for commits that clone does not have
+export MATTX_GIT_DIRS="${MATTX_GIT_DIRS:-$HOME/mattx-src}"
 
 first=0; [ -e "$STATE" ] || { first=1; : > "$STATE"; }
 sent=0; failed=0
