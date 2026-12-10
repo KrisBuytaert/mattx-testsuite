@@ -4,6 +4,7 @@
 # demo repo's PyTorch/pytorch_multiprocessing.py (N torch.multiprocessing
 # workers training one model placed in shared memory with share_memory()).
 # Test 1: run the unmodified eessi-demo script (functional baseline)
+# Test 4: migrate one worker (control for #35).
 # Test 2/3: migrate a long-running variant of it (parent + N workers sharing
 #           one tensor via /dev/shm-backed memory) via MattX, forward + return
 #
@@ -176,6 +177,21 @@ last_epoch() {
     run_on "$NODE1" "grep '^epoch ' /tmp/pytorch_mp_migtest.log 2>/dev/null | tail -1 | sed -E 's|^epoch ([0-9]+)/.*|\\1|'" | tail -1 | grep -E '^[0-9]+$' || echo 0
 }
 
+# "a b" of the last counts=[a, b] heartbeat (one number per worker): the shared counters each worker bumps. The min
+# (last_epoch) hides WHICH worker stopped; mattx#35 showed epoch frozen at 59 while worker 0 kept counting.
+last_counts() {
+    run_on "$NODE1" "grep '^epoch ' /tmp/pytorch_mp_migtest.log 2>/dev/null | tail -1 | sed -E 's|.*counts=\\[([0-9, ]+)\\].*|\\1|; s|,| |g'" | tail -1 | grep -E '^[0-9 ]+$' || echo ""
+}
+heartbeats() { run_on "$NODE1" "grep -c '^epoch ' /tmp/pytorch_mp_migtest.log 2>/dev/null || true" | tail -1; }
+
+# every worker's counter advanced between $1 and $2 (space separated lists)? names the frozen ones on stdout.
+frozen_workers() {
+    local -a a=($1) b=($2); local i out=""
+    [ "${#a[@]}" -gt 0 ] && [ "${#a[@]}" -eq "${#b[@]}" ] || { echo "unreadable counters ('$1' -> '$2')"; return 0; }
+    for i in "${!a[@]}"; do [ "${b[$i]}" -gt "${a[$i]}" ] || out="$out worker$i(${a[$i]}->${b[$i]})"; done
+    echo "$out"
+}
+
 # Announce and execute a migration.
 # $6 (actual_from) is optional and only needed for the "home" recall path,
 # where the admin command must be issued on the home node ($from) but the
@@ -310,6 +326,7 @@ PYEOF
         fail "pytorch-mp-2: job never started producing output on $NODE1 -- nothing to migrate"
         run_on "$NODE1" "cat /tmp/pytorch_mp_migtest.log" | sed 's/^/    /' || true
     else
+    BOOT1=$(node_boot_id "$NODE1"); BOOT2=$(node_boot_id "$NODE2")
     do_migrate "python3 (PyTorch mp)" "$JOB_PID" "$NODE1" "$NODE2" "$NODE2_ID"
     wait_running "pytorch_mp_migtest" "$NODE2" 120 || true
     sleep 3
@@ -320,18 +337,39 @@ PYEOF
     show_migration_dmesg "outbound migration ($NODE1 -> $NODE2)" "$NODE2"
     if is_actually_running "pytorch_mp_migtest" "$NODE2"; then
         pass "pytorch-mp-2: multi-process PyTorch job migrated to $NODE2"
+        if migration_landed "$JOB_PID" "$NODE1" "$NODE2" "$NODE2_ID" 30; then
+            pass "pytorch-mp-2a: the kernel registered the parent PID $JOB_PID as migrated to node $NODE2_ID"
+        else
+            fail "pytorch-mp-2a: parent PID $JOB_PID never showed up as migrated ($NODE1 /proc/mattx/remote): the progress checks below prove nothing"
+        fi
         # Baseline AFTER arrival, not before the migrate command: the workers
         # are separate processes that keep running (and bumping the shared
         # counters) on $NODE1 while the parent's pages are still in flight,
         # so a pre-migration baseline makes a frozen parent look like progress.
-        EPOCHS_BEFORE=$(last_epoch)
+        EPOCHS_BEFORE=$(last_epoch); COUNTS_BEFORE=$(last_counts); HB_BEFORE=$(heartbeats)
         sleep 15
         show_both_nodes "15s after outbound migration (settled state)" "pytorch_mp_migtest"
-        EPOCHS_AFTER=$(last_epoch)
+        EPOCHS_AFTER=$(last_epoch); COUNTS_AFTER=$(last_counts); HB_AFTER=$(heartbeats)
+        # mattx#35: with the master migrated one worker's counter freezes while the others keep counting, and the
+        # heartbeat shows up twice (the Deputy's and the Surrogate's output). The parent prints every 2 s: ~7 lines in 15 s.
+        FROZEN=$(frozen_workers "$COUNTS_BEFORE" "$COUNTS_AFTER")
+        if [ -n "$FROZEN" ]; then
+            fail "pytorch-mp-2b: after the parent migrated, these workers' shared counters stopped:$FROZEN (mattx#35)"
+            capture_stuck "$NODE2" "pytorch_mp_migtest" 8 "$DMESG_CURSOR_NODE2"
+            capture_stuck "$NODE1" "pytorch_mp_migtest" 4 "$DMESG_CURSOR_NODE1"
+        else
+            pass "pytorch-mp-2b: every worker's shared counter advanced after the parent migrated ($COUNTS_BEFORE -> $COUNTS_AFTER)"
+        fi
+        if [ $((HB_AFTER - HB_BEFORE)) -gt 10 ]; then
+            fail "pytorch-mp-2c: $((HB_AFTER - HB_BEFORE)) heartbeat lines in 15 s (expected ~7): the parent is printing twice (mattx#35)"
+        else
+            pass "pytorch-mp-2c: heartbeat rate normal after the parent migrated ($((HB_AFTER - HB_BEFORE)) lines in 15 s)"
+        fi
         echo "  Log tail:"
         run_on "$NODE1" "tail -3 /tmp/pytorch_mp_migtest.log 2>/dev/null || true" | sed 's/^/    /'
         if [ "$EPOCHS_AFTER" -le "$EPOCHS_BEFORE" ]; then
             fail "pytorch-mp-2: running on $NODE2 but shared-memory progress did not advance (epoch $EPOCHS_BEFORE -> $EPOCHS_AFTER) -- workers likely no longer share memory with the migrated parent -- alive but not making progress"
+            capture_stuck "$NODE2" "pytorch_mp_migtest" 8 "$DMESG_CURSOR_NODE2"
         else
             pass "pytorch-mp-2: job still progressing on $NODE2 (epoch $EPOCHS_BEFORE -> $EPOCHS_AFTER)"
 
@@ -350,29 +388,84 @@ PYEOF
                 EPOCHS_FINAL=$(last_epoch)
                 if [ "$EPOCHS_FINAL" -le "$EPOCHS_RETURN" ]; then
                     fail "pytorch-mp-3: back on $NODE1 but shared-memory progress did not advance (epoch $EPOCHS_RETURN -> $EPOCHS_FINAL)"
+                    capture_stuck "$NODE1" "pytorch_mp_migtest" 8 "$DMESG_CURSOR_NODE1"
                 else
                     pass "pytorch-mp-3: round trip complete, still progressing ($EPOCHS_RETURN -> $EPOCHS_FINAL)"
                 fi
             else
                 fail "pytorch-mp-3: job not running on $NODE1 after return migration"
+                capture_stuck "$NODE1" "pytorch_mp_migtest" 8 "$DMESG_CURSOR_NODE1"
+                capture_stuck "$NODE2" "pytorch_mp_migtest" 4 "$DMESG_CURSOR_NODE2"
             fi
         fi
     else
         fail "pytorch-mp-2: multi-process PyTorch job not running on $NODE2 after migration"
+        if node_crashed "$NODE1" "$BOOT1"; then
+            fail "pytorch-mp-2x: $NODE1 (the home node) crashed/rebooted while the parent was migrated: the job is gone with it"
+        elif node_crashed "$NODE2" "$BOOT2"; then
+            fail "pytorch-mp-2x: $NODE2 (the target node) crashed/rebooted while it received the parent"
+        else
+            capture_stuck "$NODE2" "pytorch_mp_migtest" 8 "$DMESG_CURSOR_NODE2"
+        fi
         echo "  dmesg tail on $NODE1:"
         run_on "$NODE1" "sudo dmesg | tail -20" | sed 's/^/    /' || true
     fi
     fi
 
     # Bracket trick so pkill doesn't match its own remote shell.
-    run_on "$NODE1" "kill -9 $JOB_PID 2>/dev/null || true; pkill -9 -f '[p]ytorch_mp_migtest' 2>/dev/null || true"
-    run_on "$NODE2" "pkill -9 -f '[p]ytorch_mp_migtest' 2>/dev/null || true"
+    run_on "$NODE1" "kill -9 $JOB_PID 2>/dev/null || true; pkill -9 -f '[p]ytorch_mp_migtest' 2>/dev/null || true" || true
+    run_on "$NODE2" "pkill -9 -f '[p]ytorch_mp_migtest' 2>/dev/null || true" || true
+
+    # ---- Test 4: migrate a WORKER, not the parent (mattx#35, Matt: "migrating a worker works fine") ----
+    # The control for the parent test above: same job, but the child that shares the tensors is the one that moves, so a
+    # failure above is about the migrated PARENT. Every worker's counter must keep advancing, and the worker must come home.
+    echo ""
+    echo "=== Test 4: migrate one worker of the multi-process PyTorch job ==="
+    run_on "$NODE1" "rm -f /tmp/pytorch_mp_migtest.log"
+    JOB_PID=$(run_on "$NODE1" "
+        source '${EESSI_INIT}'
+        module load ${PYTORCH_MODULE}
+        cd /tmp/eessi-pytorch-mp
+        nohup python3 /tmp/pytorch_mp_migtest.py ${NWORKERS} >/tmp/pytorch_mp_migtest.log 2>&1 &
+        echo \$!
+    " | tail -1)
+    sleep 12
+    WPID=$(run_on "$NODE1" "pgrep -P $JOB_PID | head -1" 2>/dev/null | tail -1 || true)
+    if ! [[ "$WPID" =~ ^[0-9]+$ ]] || [ "$(last_epoch)" -lt 1 ]; then
+        fail "pytorch-mp-4: no worker process under PID $JOB_PID (or no output yet): nothing to migrate"
+        run_on "$NODE1" "tail -5 /tmp/pytorch_mp_migtest.log" | sed 's/^/    /' || true
+    else
+        do_migrate "pytorch worker (child $WPID of $JOB_PID)" "$WPID" "$NODE1" "$NODE2" "$NODE2_ID"
+        if migration_landed "$WPID" "$NODE1" "$NODE2" "$NODE2_ID" 60; then
+            pass "pytorch-mp-4a: the kernel registered worker PID $WPID as migrated to node $NODE2_ID"
+            sleep 5
+            C0=$(last_counts); sleep 15; C1=$(last_counts)
+            FROZEN=$(frozen_workers "$C0" "$C1")
+            if [ -z "$FROZEN" ]; then
+                pass "pytorch-mp-4b: every worker's shared counter advances with one worker on $NODE2 ($C0 -> $C1)"
+            else
+                fail "pytorch-mp-4b: with one worker migrated these counters stopped:$FROZEN"
+                capture_stuck "$NODE2" "pytorch_mp_migtest" 8 "$DMESG_CURSOR_NODE2"
+            fi
+            do_migrate "pytorch worker" "$WPID" "$NODE1" "$NODE1" "home" "$NODE2"
+            sleep 8
+            C0=$(last_counts); sleep 15; C1=$(last_counts)
+            FROZEN=$(frozen_workers "$C0" "$C1")
+            [ -z "$FROZEN" ] && pass "pytorch-mp-4c: every counter advances after the worker came home ($C0 -> $C1)" \
+                || { fail "pytorch-mp-4c: after the worker came home these counters stopped:$FROZEN"; capture_stuck "$NODE1" "pytorch_mp_migtest" 8 "$DMESG_CURSOR_NODE1"; }
+        else
+            fail "pytorch-mp-4a: worker PID $WPID never showed up as migrated ($NODE1 /proc/mattx/remote): nothing below proves anything"
+        fi
+    fi
+    run_on "$NODE1" "kill -9 $JOB_PID 2>/dev/null || true; pkill -9 -f '[p]ytorch_mp_migtest' 2>/dev/null || true" || true
+    run_on "$NODE2" "pkill -9 -f '[p]ytorch_mp_migtest' 2>/dev/null || true" || true
 
     for n in "$NODE1:$DMESG_CURSOR_NODE1" "$NODE2:$DMESG_CURSOR_NODE2"; do
         if no_new_oops "${n%%:*}" "${n#*:}"; then
             pass "pytorch-mp-3: no kernel oops on ${n%%:*}"
         else
-            fail "pytorch-mp-3: kernel oops on ${n%%:*}"
+            fail "pytorch-mp-3: kernel oops/WARNING on ${n%%:*}"
+            capture_stuck "${n%%:*}" "pytorch_mp_migtest" 1 "${n#*:}"
         fi
     done
 fi

@@ -352,6 +352,7 @@ PYEOF
         EPOCHS_AFTER=$(run_on "$NODE1" "grep -c '^epoch ' /tmp/pytorch_migtest.log 2>/dev/null || true"); EPOCHS_AFTER=${EPOCHS_AFTER:-0}
         if [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]] && [ "$EPOCHS_AFTER" -le "$EPOCHS_BEFORE" ]; then
             fail "pytorch-3: PyTorch process present and running on $NODE2, but epoch count did not advance ($EPOCHS_BEFORE -> $EPOCHS_AFTER) -- looks alive but not making progress"
+            capture_stuck "$NODE2" "pytorch_migtest" 8 "$DMESG_CURSOR_NODE2"
         elif [[ -n "$STAT2" && "$STAT2" != T* && "$STAT2" != Z* ]]; then
             pass "pytorch-3: PyTorch process still running on $NODE2 after 15s (epochs $EPOCHS_BEFORE -> $EPOCHS_AFTER)"
 
@@ -391,16 +392,20 @@ PYEOF
                 EPOCHS_FINAL=$(run_on "$NODE1" "grep -c '^epoch ' /tmp/pytorch_migtest.log 2>/dev/null || true"); EPOCHS_FINAL=${EPOCHS_FINAL:-0}
                 if [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]] && [ "$EPOCHS_FINAL" -le "$EPOCHS_RETURN" ]; then
                     fail "pytorch-4: PyTorch process present and running on $NODE1, but epoch count did not advance ($EPOCHS_RETURN -> $EPOCHS_FINAL) -- looks alive but not making progress"
+                    capture_stuck "$NODE1" "pytorch_migtest" 8 "$DMESG_CURSOR_NODE1"
                 elif [[ -n "$STAT4" && "$STAT4" != T* && "$STAT4" != Z* ]]; then
                     pass "pytorch-4: PyTorch process still running on $NODE1 after 15s (round trip complete, epochs $EPOCHS_RETURN -> $EPOCHS_FINAL)"
                 elif [ -n "$STAT4" ]; then
                     fail "pytorch-4: PyTorch process present on $NODE1 but frozen (STAT=$STAT4) -- looks stuck/deadlocked, not completed (see mattx#8)"
+                    capture_stuck "$NODE1" "pytorch_migtest" 8 "$DMESG_CURSOR_NODE1"
                 else
                     echo "  ► python3 [PID $JOB_PID] completed on $NODE1 after returning"
                     pass "pytorch-4: PyTorch process ran to completion on $NODE1 after round trip"
                 fi
             else
                 fail "pytorch-4: PyTorch process not actually running on $NODE1 after return migration"
+                capture_stuck "$NODE1" "pytorch_migtest" 8 "$DMESG_CURSOR_NODE1"
+                capture_stuck "$NODE2" "pytorch_migtest" 4 "$DMESG_CURSOR_NODE2"
                 echo "  dmesg tail on $NODE2:"
                 run_on "$NODE2" "sudo dmesg | tail -20" | sed 's/^/    /' || true
             fi
@@ -413,6 +418,7 @@ PYEOF
         fi
     else
         fail "pytorch-3: PyTorch process not actually running on $NODE2 after migration"
+        capture_stuck "$NODE2" "pytorch_migtest" 8 "$DMESG_CURSOR_NODE2"
         echo "  dmesg tail on $NODE1:"
         run_on "$NODE1" "sudo dmesg | tail -20" | sed 's/^/    /' || true
     fi
@@ -427,12 +433,14 @@ PYEOF
     if no_new_oops "$NODE1" "$DMESG_CURSOR_NODE1"; then
         pass "pytorch-3: no kernel oops on $NODE1"
     else
-        fail "pytorch-3: kernel oops on $NODE1"
+        fail "pytorch-3: kernel oops/WARNING on $NODE1"
+        capture_stuck "$NODE1" "pytorch_migtest" 1 "$DMESG_CURSOR_NODE1"
     fi
     if no_new_oops "$NODE2" "$DMESG_CURSOR_NODE2"; then
         pass "pytorch-3: no kernel oops on $NODE2"
     else
-        fail "pytorch-3: kernel oops on $NODE2"
+        fail "pytorch-3: kernel oops/WARNING on $NODE2"
+        capture_stuck "$NODE2" "pytorch_migtest" 1 "$DMESG_CURSOR_NODE2"
     fi
 fi
 

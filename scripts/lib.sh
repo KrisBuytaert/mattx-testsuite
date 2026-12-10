@@ -342,6 +342,65 @@ migration_landed() {
     return 1
 }
 
+# node_boot_id <node> -- changes when the node rebooted (a kernel crash/panic during a migration looks like "ssh refused").
+node_boot_id() { run_on "$1" "cat /proc/sys/kernel/random/boot_id" 2>/dev/null | tail -1; }
+
+# node_crashed <node> <boot-id-before> -- waits up to 150 s for the node to answer again; returns 0 (and says so in the
+# report) if it rebooted since <boot-id-before>, i.e. the test took the node down. Prints uptime and the newest kdump.
+node_crashed() {
+    local node="$1" before="$2" now="" i
+    for ((i = 0; i < 150; i += 5)); do
+        now=$(node_boot_id "$node"); [ -n "$now" ] && break; sleep 5
+    done
+    if [ -z "$now" ]; then
+        echo "  >>> $node did not come back within 150 s (crashed/hung)"; return 0
+    fi
+    [ "$now" != "$before" ] || return 1
+    echo "  >>> $node REBOOTED during the test (boot id changed; up since $(run_on "$node" 'uptime -s' 2>/dev/null | tail -1))"
+    echo "  newest kdump on $node: $(run_on "$node" 'sudo ls -1t /var/crash 2>/dev/null | head -1' 2>/dev/null | tail -1) (none newer than the run = no dump was written)"
+    return 0
+}
+
+# capture_stuck <node> <pgrep -f pattern> [secs] [dmesg-cursor] -- evidence for a process that is stuck or did not
+# come back (mattx#88: the return injection logs a WARNING and the process never runs again). Prints into the
+# report: per-thread state/wchan/syscall/kernel stack, a few seconds of `strace -f -p` (installed on demand if
+# the node lacks it; the /proc view prints either way) and the kernel WARNING/BUG blocks (with call traces)
+# newer than the cursor (a dmesg_cursor value). Never fails the caller.
+capture_stuck() {
+    local node="$1" pattern="$2" secs="${3:-8}" cur="${4:-}"
+    echo "  --- stuck-process evidence on $node (pattern '$pattern') ---"
+    # bracket the first character so pgrep -f does not match the helper shell's own command line
+    run_on "$node" "bash -s -- '[${pattern:0:1}]${pattern:1}' '$secs'" <<'REMOTE' 2>&1 | head -260 || true
+pat="$1"; secs="$2"
+pids=$(pgrep -f -- "$pat" | head -4)
+[ -n "$pids" ] || { echo "  (no process matching on this node)"; exit 0; }
+for p in $pids; do
+    echo "  pid $p: $(tr '\0' ' ' </proc/$p/cmdline | cut -c1-110)"
+    for t in /proc/$p/task/*; do
+        echo "    tid ${t##*/} $(cut -d' ' -f3 $t/stat) wchan=$(cat $t/wchan 2>/dev/null) syscall=$(sudo cat $t/syscall 2>/dev/null | cut -c1-60)"
+        sudo cat $t/stack 2>/dev/null | head -8 | sed 's/^/        /'
+    done
+done
+command -v strace >/dev/null || sudo timeout 90 dnf -y -q install strace >/dev/null 2>&1 \
+    || sudo timeout 90 apt-get -y -qq install strace >/dev/null 2>&1 || true
+if command -v strace >/dev/null; then
+    out=/tmp/stuck-strace.$$
+    sudo timeout "$secs" strace -f -tt -s 80 -o "$out" -p "$(echo $pids | tr ' ' ',')" >/dev/null 2>&1 || true
+    echo "  strace -f -tt of ${secs}s: $(wc -l < $out 2>/dev/null) lines (first 60, last 40)"
+    { head -60 "$out"; echo "    [...]"; tail -40 "$out"; } 2>/dev/null | sed 's/^/    /' | cut -c1-200
+    sudo rm -f "$out"
+else
+    echo "  (no strace on this node and it could not be installed)"
+fi
+REMOTE
+    if [ -n "$cur" ]; then
+        echo "  kernel WARNING/BUG blocks on $node since the run started:"
+        run_on "$node" "sudo dmesg" 2>/dev/null | awk -v c="$cur" '
+            match($0, /^\[[ 0-9.]+\]/) { ts = substr($0, RSTART + 1, RLENGTH - 2); gsub(/ /, "", ts); on = ((ts + 0) > (c + 0)) }
+            on' | grep -B1 -A22 -E 'WARNING:|BUG:|Oops|general protection' | head -90 | cut -c1-200 | sed 's/^/    /' || true
+    fi
+}
+
 # Is a process matching pattern actually EXECUTING on this node (STAT other
 # than T=stopped or Z=zombie), as opposed to merely PRESENT?
 is_actually_running() {
