@@ -114,8 +114,13 @@ def events_for(run, source, report_url_base=None):
                      {"environment": env, "testSuite": suite_ref}, run, source))
 
     prev = run["started"]
+    seen = {}
     for c in run["cases"]:
-        cid = f"{suite_run}/{c['id']}"
+        # Several checks of one report share an id (nextflow-3: task migrated, tick count, no oops). The testCaseRun
+        # subject id must be unique per check, else the lake keeps only the last one and a FAIL is overwritten by a
+        # later PASS. The first check keeps the old id; repeats get "#2", "#3", ...
+        seen[c["id"]] = seen.get(c["id"], 0) + 1
+        cid = f"{suite_run}/{c['id']}" + (f"#{seen[c['id']]}" if seen[c["id"]] > 1 else "")
         t_end = c.get("finished") or run["finished"]
         content = {"environment": env, "testSuiteRun": {"id": suite_run},
                    "testCase": {"id": f"{suite_id}/{c['id']}", "name": c["name"][:200], "type": "integration"}}
