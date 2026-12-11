@@ -1,3 +1,4 @@
 # Suites whose failures do NOT count as a failed change in the DORA "change failure rate".
 # One suite name per line. A failing check in a listed suite still shows in the test dashboards.
 eessi-tensorflow   # MAX_VMAS 1024 refusal, brainmatt/mattx#86
+eessi-nextflow     # migrated bash payload with forked children makes no progress on the target (tick count 0 -> 0), probably brainmatt/mattx#87; the test passed this falsely until the grep -c fix of 7 Dec (28d5619)

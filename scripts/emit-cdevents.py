@@ -287,6 +287,8 @@ def main():
     ap.add_argument("--source", default="/mattx-testsuite")
     ap.add_argument("--siblings")
     ap.add_argument("--no-dora", action="store_true", help="do not emit artifact/service events")
+    ap.add_argument("--cases-only", action="store_true",
+                    help="only the testCaseRun events (re-sending old reports: no DORA, no pipeline events)")
     ap.add_argument("--commit-times", default=os.environ.get("MATTX_COMMIT_TIMES", ""),
                     help="JSON cache file sha -> commit time (default $MATTX_COMMIT_TIMES; in memory if unset)")
     ap.add_argument("--known-failures", help="file of suite names that do not count as a failed change "
@@ -306,7 +308,9 @@ def main():
         with open(path) as f:
             run = json.load(f)
         evs = events_for(run, a.source, a.report_url_base)
-        if run["ci"].get("run_url"):
+        if a.cases_only:
+            evs = [e for e in evs if ".testcaserun." in e["context"]["type"]]
+        elif run["ci"].get("run_url"):
             group = [run]
             if a.siblings:
                 for sp in sorted(glob.glob(os.path.join(a.siblings, "*.json"))):
