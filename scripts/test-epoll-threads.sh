@@ -42,6 +42,9 @@ diag() {
     run_on "$NODE1" "sudo dmesg | grep -E 'RECALL|IMPORT|HIJACK|WORMHOLE|Oops|BUG:|segfault' | tail -12 | cut -c1-170" 2>/dev/null | sed 's/^/    /' || true
     echo "  $NODE2 dmesg (RECALL/EXTRACT/DRAIN/RPC), last 12:"
     run_on "$NODE2" "sudo dmesg | grep -E 'RECALL|RETURN|EXTRACT|DRAIN|RPC|Sending page' | tail -12 | cut -c1-170" 2>/dev/null | sed 's/^/    /' || true
+    echo "  how the process ended / last lines of its log ($NODE1:$LOG):"; run_on "$NODE1" "tail -4 $LOG" 2>/dev/null | sed 's/^/    /' || true
+    echo "  $NODE1 dmesg, last 30 lines (everything, not only the MattX tags):"; run_on "$NODE1" "sudo dmesg | tail -30 | cut -c1-200" 2>/dev/null | sed 's/^/    /' || true
+    echo "  $NODE2 dmesg, last 30 lines:"; run_on "$NODE2" "sudo dmesg | tail -30 | cut -c1-200" 2>/dev/null | sed 's/^/    /' || true
     echo "  $NODE1 mattx_recv threads:"; run_on "$NODE1" 'for p in $(pgrep -f "[m]attx_recv"); do echo "$p $(cat /proc/$p/comm) $(cut -d" " -f3 /proc/$p/stat)"; done' 2>/dev/null | sed 's/^/    /' || true
 }
 
@@ -68,7 +71,7 @@ else
         run_on "$NODE1" "pkill -9 -x epoll_threads; rm -f $LOG; true" >/dev/null 2>&1 || true
         run_on "$NODE2" "pkill -9 -x epoll_threads; true" >/dev/null 2>&1 || true
         CUR1=$(dmesg_cursor "$NODE1"); CUR2=$(dmesg_cursor "$NODE2")
-        run_on "$NODE1" "nohup /tmp/epoll_threads 1000 >$LOG 2>&1 &" >/dev/null 2>&1
+        run_on "$NODE1" "nohup sh -c '/tmp/epoll_threads 1000; echo \"epoll_threads exited, status \$?\"' >$LOG 2>&1 &" >/dev/null 2>&1
         PID=""
         for _ in $(seq 1 10); do PID=$(run_on "$NODE1" "pgrep -x epoll_threads | head -1" || true); [ -n "$PID" ] && break; sleep 1; done
 

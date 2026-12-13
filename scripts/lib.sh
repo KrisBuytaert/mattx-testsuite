@@ -330,6 +330,16 @@ process_home() {
     ! run_on "$node" "grep -q '^${pid}:' /proc/mattx/remote" 2>/dev/null
 }
 
+# how_it_died <node>... -- after a "process is gone/not home" failure: what the kernel says about a process that
+# died around a recall (MattX blackbox "dies: wait status", segfault lines, funeral notices). Evidence for a bug report.
+how_it_died() {
+    local n
+    for n in "$@"; do
+        echo "  --- $n: kernel notes on a process that died (BLACKBOX/segfault/FUNERAL/signal), last 12 ---"
+        run_on "$n" "sudo dmesg | grep -E 'BLACKBOX.*(dies|signal [0-9]+ raised)|segfault|FUNERAL|general protection|Oops|BUG:' | tail -12 | cut -c1-260" 2>/dev/null | sed 's/^/    /' || true
+    done
+}
+
 migration_landed() {
     local pid="$1" home="$2" target="$3" tid="$4" max="${5:-30}" i
     for ((i = 0; i < max; i += 2)); do

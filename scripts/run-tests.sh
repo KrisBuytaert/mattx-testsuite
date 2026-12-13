@@ -238,7 +238,7 @@ if [[ "$PID" =~ ^[0-9]+$ ]]; then
     show_location "migtest" "$NODE1"
 
     process_home "$NODE1" "$PID" && \
-        pass "test1: migtest (PID $PID) returned to $NODE1" || fail "test1: migtest PID $PID not back on $NODE1 (stopped, gone, or still listed in /proc/mattx/remote)"
+        pass "test1: migtest (PID $PID) returned to $NODE1" || { fail "test1: migtest PID $PID not back on $NODE1 (stopped, gone, or still listed in /proc/mattx/remote)"; how_it_died "$NODE1" "$NODE2"; }
 else
     fail "test1: migtest worker did not start"
 fi
