@@ -94,10 +94,15 @@ jobs:
           cd "$H"
           MATTX_SRC="$HOME/mattx-src/"; export MATTX_SRC
           rc=0
-          for t in run-tests test-dsm test-stale-link test-unload test-mattxfs-umount test-admin-input test-threads test-epoll-threads; do
+          for t in run-tests test-dsm test-stale-link test-unload test-mattxfs-umount test-admin-input test-threads test-epoll-threads test-uname-threads; do
             echo "##### $t ($D)"; scripts/$t.sh "$D" || rc=1
           done
           exit $rc
+
+      - name: EESSI PyTorch (Ubuntu, kernel 7.x; the #88 uname loop target)
+        continue-on-error: true
+        # installs CVMFS + EESSI on the first run (make setup-eessi-ubu via the stamp), then the PyTorch migrate/recall checks
+        run: cd "$H" && MATTX_SRC="$HOME/mattx-src/" make -k test-eessi-pytorch-ubu
 
       - name: Fetch crash dumps
         if: always()
@@ -180,7 +185,7 @@ jobs:
           cd "$H"
           MATTX_SRC="$HOME/mattx-src/"; export MATTX_SRC
           rc=0
-          for t in run-tests test-dsm test-stale-link test-unload test-mattxfs-umount test-admin-input test-threads test-epoll-threads; do
+          for t in run-tests test-dsm test-stale-link test-unload test-mattxfs-umount test-admin-input test-threads test-epoll-threads test-uname-threads; do
             echo "##### $t ($D)"; scripts/$t.sh "$D" || rc=1
           done
           exit $rc
