@@ -443,6 +443,9 @@ test-epoll-threads-alma: ensure-alma-running
 test-uname-threads-alma: ensure-alma-running
 	$(SCRIPTS)/test-uname-threads.sh alma
 
+test-uname-storm-alma: ensure-alma-running
+	$(SCRIPTS)/test-uname-storm.sh alma
+
 test-stale-link-deb: ensure-deb-running
 	$(SCRIPTS)/test-stale-link.sh deb
 
