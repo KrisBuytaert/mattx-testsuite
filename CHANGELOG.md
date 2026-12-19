@@ -5,6 +5,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **`test-uname-storm-alma` (`scripts/test-uname-storm.sh <alma|deb|ubu|fed> [round trips]`,
+  `scripts/uname_storm.c`)**: stress test for the ticketed `uname()` proxy of `brainmatt/mattx#92`.
+  Two non-leader threads call `uname()` back to back (no sleep) while the process is migrated away
+  and recalled home in a fast ping-pong (12 round trips by default, 2 s between hops), so a
+  migration or recall nearly always lands while a proxied `uname()` is in flight. Checks:
+  progress after every hop, no `uname()` ever fails (`ERR` lines), no kernel oops on either node.
+  The run also prints how many `uname() as req` requests the remote node logged and how many got
+  no answer (informational; needs `debug_mode=1`). Result on Alma with the #92 build
+  (`f4f4299`): 12/12 round trips, 3373 requests, all answered, 0 failures.
+  **Limit:** the `-EINTR` / `-ERESTARTSYS` restart branch leaves no log line, so a pass does not
+  prove that branch ran; that needs a counter or debug line in the module. Not in the CI suite
+  lists yet (companion of `test-uname-threads`, which covers the steady-state case of `#88`).
+
 ### Known Issues
 - **`test-eessi-pytorch.sh` (single-process PyTorch) now passes on the alma cluster (8/8), and
   new `test-eessi-pytorch-mp.sh` (`make test-eessi-pytorch-mp-<distro>`, based on the EESSI demo's
