@@ -77,9 +77,18 @@ else
         ERRS=$(run_on "$NODE1" "grep -c '^ERR' $LOG || true" 2>/dev/null | tail -1)
         if [ "${ERRS:-0}" = "0" ]; then pass "unames-3: no uname() failure in the whole run"
         else fail "unames-3: ${ERRS} uname() failures: $(run_on "$NODE1" "grep '^ERR' $LOG | sort | uniq -c | head -3" 2>/dev/null | tr '\n' ' ')"; fi
-        SENT=$(run_on "$NODE2" "sudo dmesg | grep -c 'uname() as req'" 2>/dev/null | tail -1 || true)
-        NOANS=$(run_on "$NODE2" "sudo dmesg | grep -c 'got no answer'" 2>/dev/null | tail -1 || true)
-        echo "  info: uname requests logged on $NODE2: ${SENT:-?}, without an answer: ${NOANS:-?} (needs debug_mode=1 for the counts)"
+        # Coverage counters of the module (module parameters, present only in builds that have them).
+        PRM=/sys/module/mattx/parameters
+        for n in "$NODE1" "$NODE2"; do
+            C=$(run_on "$n" "cat $PRM/uname_proxied $PRM/uname_restarted $PRM/uname_eintr $PRM/ticket_cancels $PRM/ticket_cancel_answered 2>/dev/null | tr '\n' ' '" 2>/dev/null | tail -1 || true)
+            echo "  info: $n counters uname proxied/restarted/eintr, ticket cancels/answered: ${C:-not in this build}"
+            set -- $C
+            [ "$n" = "$NODE2" ] && { PROXIED=${1:-}; RESTARTED=${2:-}; CANCELS=${4:-}; ANSWERED=${5:-}; }
+        done
+        if [ -n "${CANCELS:-}" ]; then
+            [ "$CANCELS" -gt 0 ] && pass "unames-4: the interrupted path ran: $CANCELS of $PROXIED proxied uname() waits were interrupted (CANCEL sent), $ANSWERED got the home node's final answer, $RESTARTED ended as a kernel restart" \
+                                 || fail "unames-4: the interrupted path never ran (0 of $PROXIED proxied waits interrupted): the test did not exercise it"
+        fi
         run_on "$NODE1" "pkill -9 -x uname_storm; true" >/dev/null 2>&1 || true
         run_on "$NODE2" "pkill -9 -x uname_storm; true" >/dev/null 2>&1 || true
         no_new_oops "$NODE1" "$CUR1" && pass "unames: no kernel oops on $NODE1" || fail "unames: kernel oops/BUG on $NODE1"

@@ -15,9 +15,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The run also prints how many `uname() as req` requests the remote node logged and how many got
   no answer (informational; needs `debug_mode=1`). Result on Alma with the #92 build
   (`f4f4299`): 12/12 round trips, 3373 requests, all answered, 0 failures.
-  **Limit:** the `-EINTR` / `-ERESTARTSYS` restart branch leaves no log line, so a pass does not
-  prove that branch ran; that needs a counter or debug line in the module. Not in the CI suite
-  lists yet (companion of `test-uname-threads`, which covers the steady-state case of `#88`).
+  With a module that has the coverage counters (`/sys/module/mattx/parameters/ticket_cancels`
+  etc., local commit on the #92 branch) it also checks that the interrupted path really ran: 15 of
+  12110 proxied calls were interrupted and all got the home node's final answer. The
+  `-ERESTARTSYS` conversion itself never fires for `uname` (the home node always completes it).
+  Not in the CI suite lists yet (companion of `test-uname-threads`, which covers the steady-state case of `#88`).
 
 ### Known Issues
 - **`test-eessi-pytorch.sh` (single-process PyTorch) now passes on the alma cluster (8/8), and
