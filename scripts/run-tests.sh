@@ -253,6 +253,9 @@ _FAIL_T2=$FAIL
 echo ""
 echo "=== Test 2: Network wormhole (servertestpoll) ==="
 
+# A servertestpoll left over from an earlier run still holds port 8080: the new one then has no worker (test2 failed for that)
+run_on "$NODE1" "pkill -9 servertestpoll; true" >/dev/null 2>&1 || true
+run_on "$NODE2" "pkill -9 servertestpoll; true" >/dev/null 2>&1 || true
 SERVER_MGR=$(run_on "$NODE1" "servertestpoll &>/tmp/server.log & echo \$!")
 sleep 2
 # servertestpoll forks: the Manager (SERVER_MGR, just waitpid()s) and the
